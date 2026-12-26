@@ -10,7 +10,6 @@ module
 public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSpace.Base
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
-import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.NodeEnv
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.RootStorage.Query
 import CslibFrontier.Tactic.StrideOmega.Facts
@@ -21,15 +20,21 @@ import CslibFrontier.Tactic.StrideOmega.Facts
 Original formalization infrastructure toward `#5349` ([LiLiangYuZhou2024], `arXiv:2310.20536v1`,
 Sections 5.2 and 5.6). Re-exports `SubtreeSpace.Base` and proves
 component-wise equivalences between flat canonical predicates and projected `coreLayout` views,
-`rootForestPot_congr`, and the full equivalence `treeMemRep_iff_treeStoreRep` under `U ≤ 2 ^ w` and
-`P.depth = 2 → V ≤ 2 ^ w` (without assuming `Memory.WellFormed` on the backing memory map).
+`rootForestPot_congr`, and the full equivalence `treeMemRep_iff_treeStoreRep` under `U ≤ 2 ^ w`
+(without assuming `Memory.WellFormed` on the backing memory map), together with single-node-slot,
+non-workspace, and whole-bitstream `TreeMemRep` framing lemmas.
 
 Where shared flat congruence lemmas already restrict read widths (`MinimapTransRep.congr`,
 `extractPerm_congr`, `rootForestPot_eq_of_hdr_dir`), transfers reuse them directly; for the
 remaining predicates whose flat congruence lemmas quantify over arbitrary read widths (which can
 observe bits above `w` in non-well-formed backing words), each transfer proves its own width-`≤ w`
-read bounds directly from `U ≤ 2 ^ w` and `V ≤ 2 ^ w` (deriving `V ≤ 2 ^ w` from level-2
-`valBits_le_w` whenever `2 < P.depth`).
+read bounds directly from `U ≤ 2 ^ w` and `V ≤ 2 ^ w` (with `V ≤ 2 ^ w` supplied by
+`TreeMemRep.val_le_two_pow` and `TreeStoreRep.val_le_two_pow`).
+
+## Main definitions
+
+* `coreView`: projected `CoreRegion` address-space store of flat memory `mem` at `base` with
+  frontier `base + totalSpaceWords h w`.
 
 ## Main results
 
@@ -40,6 +45,11 @@ read bounds directly from `U ≤ 2 ^ w` and `V ≤ 2 ^ w` (deriving `V ≤ 2 ^ w
   and `rootPoolDir` ports (requiring only `U ≤ 2 ^ w`).
 * `treeMemRep_iff_treeStoreRep`: full equivalence between `Layout.TreeMemRep` and `TreeStoreRep`
   on `(coreLayout h w base).get (ofMemStore w fr mem)`.
+* `treeMemRep_of_node_slots`: preserves `TreeMemRep` and `rootForestPot` across memory
+  mutations confined to the workspace `[workTmpHdrOffOf P, forestBitOffOf P)` and selected
+  `NodeSlot`s of one node `(ℓ, u)` (`2 ≤ ℓ ≤ depth`), checked via single-bit agreement outside.
+* `congrTreeMemRep_nonwork`, `congrTreeMemRep_stream`: non-workspace and whole-bitstream
+  preservation of both `TreeMemRep` and `rootForestPot` under `U ≤ 2 ^ w`.
 
 ## References
 
@@ -425,7 +435,7 @@ theorem splitLeafRep_core_iff {w fr base : ℕ}
   let mSp := Spillover.memBits (leafX P) (leafN P)
   obtain ⟨hw, -, -⟩ := basic_widths_of_hU h hU
   have hsb_w : leafSubBitsOf P ≤ w := (canonicalMinimapReplaceLayout_valid h hU 0).subBits_le_w
-  obtain ⟨hsp_w, -⟩ := canonical_leaf_stage_bounds (base := 0) h hU ⟨fun _ => 0, 0⟩ u
+  have hsp_w := canonical_leafSpillHdrBits_le_w h hU
   have hmSp_lt : mSp < 2 * w := by
     have hQ := two_mul_quotUniv_lt_univ h (Nat.one_le_of_lt P.two_le_depth) le_rfl
     have hQw : (canonicalSchedule h).quotUniv P.depth < 2 ^ w := by omega
@@ -1180,12 +1190,6 @@ private theorem sub3Matches_core_iff {w fr base : ℕ}
       exact ⟨(st.seeds_depth hjd u_j).trans (hsl.trans hsd),
         ((hls rfl).symm.trans hsub_eq).trans (leaf_header_div_eq_subset P (st.leaves u_j))⟩
 
-private theorem val_le_of_clog {w : ℕ}
-    (h : ValidRegime U V n R p_min q_min p_max q_max)
-    (hvb : Nat.clog 2 (canonicalSchedule h).valBound ≤ w) : V ≤ 2 ^ w :=
-  (canonicalSchedule_valBound h).symm.le.trans
-    ((Nat.le_pow_clog Nat.one_lt_two _).trans (Nat.pow_le_pow_right Nat.two_pos hvb))
-
 private theorem hdr_top_core_eq {w fr base : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max) (hU : U ≤ 2 ^ w)
     (hfr : base + totalSpaceWords h w ≤ fr) (mem : ℕ → ℕ) :
@@ -1216,8 +1220,7 @@ private theorem hdr_top_core_eq {w fr base : ℕ}
 
 private theorem treeStoreRep_of_treeMemRep {w fr base padCard : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max)
-    (hU : U ≤ 2 ^ w) (hV : (canonicalSchedule h).depth = 2 → V ≤ 2 ^ w)
-    (hfr : base + totalSpaceWords h w ≤ fr)
+    (hU : U ≤ 2 ^ w) (hfr : base + totalSpaceWords h w ≤ fr)
     {scheme : DynamicMatching.Scheme
       (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
       ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
@@ -1228,13 +1231,12 @@ private theorem treeStoreRep_of_treeMemRep {w fr base padCard : ℕ}
   let r := (coreLayout h w base).get (ofMemStore w fr mem)
   have h1d : 1 ≤ P.depth := Nat.one_le_of_lt P.two_le_depth
   obtain ⟨hsc_rd, hpc_rd, htop_rd⟩ := hdr_top_core_eq h hU hfr mem
-  have hVw : V ≤ 2 ^ w := (eq_or_lt_of_le P.two_le_depth).elim (fun hd => hV hd.symm) fun hlt =>
-    val_le_of_clog h (hm.innerRep 2 le_rfl hlt ⟨0, P.numNodes_pos 2⟩).valBits_le_w
+  have hVw : V ≤ 2 ^ w := hm.val_le_two_pow
   obtain ⟨cnts, vals, hpool, hrn⟩ := (rootStorageRep_core_iff h hU hVw hfr st.roots mem fun u₁ =>
     (st.seeds_one h1d u₁).symm.trans ((hm.nodeSeedsRep 1 le_rfl h1d u₁).trans
       (seed_span_core_eq h hU hfr h1d u₁.isLt mem).symm)).mp hm.rootRep
   have hs3 (h3 : 3 ≤ P.depth) := ((sub3Matches_core_iff h hfr st mem h3).mp (hm.sub3Matches h3)).2
-  refine ⟨(clmulRep_core_iff h hU hfr mem).mp hm.clmulRep,
+  refine ⟨hVw, (clmulRep_core_iff h hU hfr mem).mp hm.clmulRep,
     ⟨hsc_rd.trans hm.sentCount_eq, hm.padCard_eq.1, hpc_rd.trans hm.padCard_eq.2⟩,
     (staticTabsRep_core_iff h hU hfr scheme mem).mp
       ⟨hm.schemeExtracted, hm.mmTabRep, hm.mmTransRep, hm.chooseRep, hm.descRep, hm.dfsTabRep⟩,
@@ -1263,8 +1265,7 @@ private theorem treeStoreRep_of_treeMemRep {w fr base padCard : ℕ}
 
 private theorem treeMemRep_of_treeStoreRep {w fr base padCard : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max)
-    (hU : U ≤ 2 ^ w) (hV : (canonicalSchedule h).depth = 2 → V ≤ 2 ^ w)
-    (hfr : base + totalSpaceWords h w ≤ fr)
+    (hU : U ≤ 2 ^ w) (hfr : base + totalSpaceWords h w ≤ fr)
     {scheme : DynamicMatching.Scheme
       (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
       ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
@@ -1283,11 +1284,10 @@ private theorem treeMemRep_of_treeStoreRep {w fr base padCard : ℕ}
   have hlf (v : Fin (P.numNodes P.depth)) :=
     ((SubtreeRep.iff_forall_inSubtree h (Or.inl rfl) P.depth P.two_le_depth le_rfl v r).mp
       (hsub P.two_le_depth le_rfl v)).2 v (P.inSubtree_refl v)
-  have hVw : V ≤ 2 ^ w := (eq_or_lt_of_le P.two_le_depth).elim (fun hd => hV hd.symm) fun hlt =>
-    val_le_of_clog h (hin 2 le_rfl hlt ⟨0, P.numNodes_pos 2⟩).valBits_le_w
+  have hVw : V ≤ 2 ^ w := hs.val_le_two_pow
   obtain ⟨t1, t2, t3, t4, t5, t6⟩ := (staticTabsRep_core_iff h hU hfr scheme mem).mpr hs.tabsRep
   obtain ⟨hsc, hpc1, hpc⟩ := hs.hdrRep
-  refine ⟨(clmulRep_core_iff h hU hfr mem).mpr hs.clmulRep, t1, t2, t3, t4, t5, t6,
+  refine ⟨hVw, (clmulRep_core_iff h hU hfr mem).mpr hs.clmulRep, t1, t2, t3, t4, t5, t6,
     (st.seeds_zero _ _).trans (hs.topSeedRep.trans htop_rd),
     fun ℓ h1 hℓ u => ?_, fun h3 => ?_,
     (rootStorageRep_core_iff h hU hVw hfr st.roots mem
@@ -1319,12 +1319,11 @@ private theorem treeMemRep_of_treeStoreRep {w fr base padCard : ℕ}
       exact (waitRep_core_iff h h2 hℓ u hfr _ mem).mpr (hlf u).waitRep
 
 /-- Full equivalence between flat `Layout.TreeMemRep` and the recursive `TreeStoreRep` on
-`(coreLayout h w base).get (ofMemStore w fr mem)` whenever `U ≤ 2 ^ w`,
-`P.depth = 2 → V ≤ 2 ^ w`, and `base + totalSpaceWords h w ≤ fr`. -/
+`(coreLayout h w base).get (ofMemStore w fr mem)` whenever `U ≤ 2 ^ w` and
+`base + totalSpaceWords h w ≤ fr` (both invariants carry `V ≤ 2 ^ w`). -/
 theorem treeMemRep_iff_treeStoreRep {w fr base padCard : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max)
-    (hU : U ≤ 2 ^ w) (hV : (canonicalSchedule h).depth = 2 → V ≤ 2 ^ w)
-    (hfr : base + totalSpaceWords h w ≤ fr)
+    (hU : U ≤ 2 ^ w) (hfr : base + totalSpaceWords h w ≤ fr)
     (scheme : DynamicMatching.Scheme
       (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
       ((canonicalSchedule h).nLow (canonicalSchedule h).depth))
@@ -1332,15 +1331,185 @@ theorem treeMemRep_iff_treeStoreRep {w fr base padCard : ℕ}
     TreeMemRep h w base scheme st padCard mem ↔
     TreeStoreRep h w scheme st padCard
       ((coreLayout h w base).get (ofMemStore w fr mem)) :=
-  ⟨treeStoreRep_of_treeMemRep h hU hV hfr, treeMemRep_of_treeStoreRep h hU hV hfr⟩
+  ⟨treeStoreRep_of_treeMemRep h hU hfr, treeMemRep_of_treeStoreRep h hU hfr⟩
 
-/-! ## Section 5: Non-Vacuity Witness -/
+/-! ## Section 5: Flat `TreeMemRep` Framing via `TreeStoreRep` -/
+
+/-- Projected `CoreRegion` address-space store of flat memory `mem` at `base` with frontier
+`base + totalSpaceWords h w`. -/
+abbrev coreView (h : ValidRegime U V n R p_min q_min p_max q_max) (w base : ℕ) (mem : ℕ → ℕ) :
+    AddressSpaceStore CoreRegion :=
+  (coreLayout h w base).get (ofMemStore w (base + totalSpaceWords h w) mem)
+
+private abbrev nodeWriteFp (h : ValidRegime U V n R p_min q_min p_max q_max)
+    (ℓ u : ℕ) (S : Set NodeSlot) : StoreFootprint CoreRegion :=
+  ⟨fun rg => Set.ofPred fun i => rg ∈ nonRepStreamRegions ∨
+    ∃ f ∈ S, (nodeSpanWith h .seeds ℓ u f).port = rg ∧
+      i ∈ (nodeSpanWith h .seeds ℓ u f).bits, ∅⟩
+
+/-- Preserve `TreeMemRep` and `rootForestPot` across a memory mutation when `ClmulTabRep` holds on
+`mem'`, every single bit in `[0, workTmpHdrOffOf P)` or `[forestBitOffOf P, layoutTotalBits h - 1)`
+outside the `S`-selected `NodeSlot`s of `(ℓ, u)` (`2 ≤ ℓ ≤ depth`) agrees with `mem₀`, all other
+state components match `st`, and the local `InnerNodeRep` or `LeafNodeRep` at `(ℓ, u)` is
+re-established from the preserved non-`S` slot views. -/
+theorem treeMemRep_of_node_slots {w base padCard ℓ : ℕ}
+    {h : ValidRegime U V n R p_min q_min p_max q_max}
+    {scheme : DynamicMatching.Scheme
+      (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
+      ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
+    {st st' : (canonicalSchedule h).TreeState} {mem₀ mem' : ℕ → ℕ}
+    (hU : U ≤ 2 ^ w) (hrep0 : TreeMemRep h w base scheme st padCard mem₀)
+    (hclmul : ClmulTabRep (canonicalTreeLayout h w base).dfs.sc.clmulBase
+      (clmulChunkBits (canonicalSchedule h).cap) w mem')
+    (h2 : 2 ≤ ℓ) (hℓ : ℓ ≤ (canonicalSchedule h).depth)
+    (u : Fin ((canonicalSchedule h).numNodes ℓ)) (S : NodeSlot → Prop)
+    (hbit : ∀ o, (o + 1 ≤ workTmpHdrOffOf (canonicalSchedule h) ∨
+        (forestBitOffOf (canonicalSchedule h) ≤ o ∧ o + 1 ≤ layoutTotalBits h - 1)) →
+      (∀ f, S f → let p := nodeSpanWith h .seeds ℓ u.val f
+        o + 1 ≤ coreStreamCut h p.port.toFin.val + p.off ∨
+          coreStreamCut h p.port.toFin.val + p.off + p.len ≤ o) →
+      readBitsAt (canonicalTreeLayout h w base).mm.streamBase o 1 w mem' =
+        readBitsAt (canonicalTreeLayout h w base).mm.streamBase o 1 w mem₀)
+    (htop : st'.topSeed = st.topSeed) (hsc : st'.sentCount = st.sentCount)
+    (hroots : st'.roots = st.roots)
+    (hinner_ne : ∀ (j : ℕ) (h2j : 2 ≤ j) (hltj : j < (canonicalSchedule h).depth)
+      (v : Fin ((canonicalSchedule h).numNodes j)),
+      (∀ he : j = ℓ, he ▸ v ≠ u) → st'.inner j h2j hltj v = st.inner j h2j hltj v)
+    (hleaves_ne : ∀ v : Fin ((canonicalSchedule h).numNodes (canonicalSchedule h).depth),
+      (∀ he : (canonicalSchedule h).depth = ℓ, he ▸ v ≠ u) → st'.leaves v = st.leaves v)
+    (hself_in : ∀ hlt : ℓ < (canonicalSchedule h).depth,
+      InnerNodeRep (canonicalSchedule h) w ℓ (st.inner ℓ h2 hlt u)
+        (fun f => (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem₀)) →
+      (∀ f, ¬ S f → (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem') =
+        (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem₀)) →
+      InnerNodeRep (canonicalSchedule h) w ℓ (st'.inner ℓ h2 hlt u)
+        (fun f => (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem')))
+    (hself_lf : ∀ heq : ℓ = (canonicalSchedule h).depth,
+      LeafNodeRep (canonicalSchedule h) w scheme (st.leaves (heq ▸ u))
+        (fun f => (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem₀)) →
+      (∀ f, ¬ S f → (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem') =
+        (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem₀)) →
+      LeafNodeRep (canonicalSchedule h) w scheme (st'.leaves (heq ▸ u))
+        (fun f => (nodeSpanWith h .seeds ℓ u.val f).get (coreView h w base mem'))) :
+    TreeMemRep h w base scheme st' padCard mem' ∧
+    rootForestPot (canonicalTreeLayout h w base).fe mem' =
+      rootForestPot (canonicalTreeLayout h w base).fe mem₀ := by
+  let F := nodeWriteFp h ℓ u.val (Set.ofPred S)
+  have hmod : ModifiesStore F (coreView h w base mem₀) (coreView h w base mem') :=
+    coreModifies_of_readBitsAt h F
+      (fun _ _ hn => Set.mem_ofPred_eq.mpr (Or.inl (Set.mem_ofPred_eq.mpr
+        (hn.elim Or.inl fun he => Or.inr (Or.inr (Or.inr he))))))
+      fun rg j _ h26 hj hout => by
+        have hnr : ¬ (11 ≤ rg.toFin.val ∧ rg.toFin.val < 23) := fun hw =>
+          hout (Set.mem_ofPred_eq.mpr (Or.inl (Set.mem_ofPred_eq.mpr
+            (Or.inr (Or.inr (Or.inl hw))))))
+        refine hbit _ ?_ fun f hf => ?_
+        · rcases Nat.lt_or_ge rg.toFin.val 11 with h11 | h11
+          · exact Or.inl (hj.trans_le (coreStreamCut_mono h h11))
+          · exact Or.inr ⟨(coreStreamCut_mono h (by omega : 23 ≤ rg.toFin.val)).trans
+              (Nat.le_add_right _ _), hj.trans_le (coreStreamCut_mono h h26)⟩
+        · have hpfit := nodeSpanWith_fit h (Or.inl rfl) h2 hℓ u.isLt f
+          dsimp only at hpfit ⊢
+          rcases Nat.lt_trichotomy rg.toFin.val (nodeSpanWith h .seeds ℓ u.val f).port.toFin.val
+            with hlt | heq | hgt
+          · exact Or.inl (hj.trans_le ((coreStreamCut_mono h hlt).trans (Nat.le_add_right _ _)))
+          · have hpe : (nodeSpanWith h .seeds ℓ u.val f).port = rg :=
+              CoreRegion.toFin_injective (Fin.ext heq.symm)
+            have hnj : j ∉ (nodeSpanWith h .seeds ℓ u.val f).bits := fun hjb =>
+              hout (Set.mem_ofPred_eq.mpr (Or.inr ⟨f, Set.mem_ofPred_eq.mpr hf, hpe, hjb⟩))
+            rw [hpe]
+            simp only [BitSpan.bits, Set.mem_Ico] at hnj
+            omega
+          · exact Or.inr ((hpfit.trans (coreStreamCut_mono h hgt)).trans (Nat.le_add_right _ _))
+  have hpeq (rg : CoreRegion) (hrg : rg = .rootMeta ∨ rg = .rootPoolDir) :=
+    hmod.toBits_eq (Set.notMem_empty rg) fun _ hi => (Set.mem_ofPred_eq.mp hi).elim
+      (by
+        rcases hrg with rfl | rfl <;>
+          simp only [nonRepStreamRegions, Set.mem_ofPred_eq] <;> decide)
+      (fun ⟨f, _, hp, _⟩ => by
+        rcases hrg with rfl | rfl <;> cases f <;>
+          dsimp only [nodeSpanWith] at hp <;> (try split_ifs at hp) <;> cases hp)
+  refine ⟨?_, rootForestPot_congr h hU le_rfl (hpeq .rootMeta (Or.inl rfl))
+    (hpeq .rootPoolDir (Or.inr rfl))⟩
+  exact (treeMemRep_iff_treeStoreRep h hU le_rfl scheme st' mem').mpr <|
+    ((treeMemRep_iff_treeStoreRep h hU le_rfl scheme st mem₀).mp hrep0).of_node_write
+      h2 hℓ u hmod (fun _ => Set.notMem_empty _)
+      (fun _ _ hi => Set.mem_ofPred_eq.mp hi) ((clmulRep_core_iff h hU le_rfl mem').mp hclmul)
+      htop hsc hroots hinner_ne hleaves_ne
+      (fun hlt h0 hk => hself_in hlt h0 fun f hf => hk f fun hc => hf (Set.mem_ofPred_eq.mp hc))
+      (fun heq h0 hk => hself_lf heq h0 fun f hf => hk f fun hc => hf (Set.mem_ofPred_eq.mp hc))
+
+/-- Non-workspace frame congruence for `TreeMemRep` and `rootForestPot`: any memory mutation
+preserving the `clmul` table and every single bit in the pre-workspace prefix
+`[0, workTmpHdrOffOf P)` and the post-workspace payload
+`[forestBitOffOf P, layoutTotalBits h - 1)` preserves both
+`TreeMemRep h w base scheme st padCard` and `rootForestPot tl.fe`. -/
+theorem congrTreeMemRep_nonwork {w base padCard : ℕ}
+    {h : ValidRegime U V n R p_min q_min p_max q_max}
+    {scheme : DynamicMatching.Scheme
+      (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
+      ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
+    {st : (canonicalSchedule h).TreeState} {mem mem' : ℕ → ℕ}
+    (hU : U ≤ 2 ^ w)
+    (hrep : TreeMemRep h w base scheme st padCard mem)
+    (hclmul : ClmulTabRep (canonicalTreeLayout h w base).dfs.sc.clmulBase
+      (clmulChunkBits (canonicalSchedule h).cap) w mem')
+    (hrba_pre : ∀ off, off + 1 ≤ workTmpHdrOffOf (canonicalSchedule h) →
+      readBitsAt (canonicalTreeLayout h w base).mm.streamBase off 1 w mem' =
+        readBitsAt (canonicalTreeLayout h w base).mm.streamBase off 1 w mem)
+    (hrba_pay : ∀ off,
+      forestBitOffOf (canonicalSchedule h) ≤ off → off + 1 ≤ layoutTotalBits h - 1 →
+      readBitsAt (canonicalTreeLayout h w base).mm.streamBase off 1 w mem' =
+        readBitsAt (canonicalTreeLayout h w base).mm.streamBase off 1 w mem) :
+    TreeMemRep h w base scheme st padCard mem' ∧
+    rootForestPot (canonicalTreeLayout h w base).fe mem' =
+      rootForestPot (canonicalTreeLayout h w base).fe mem :=
+  treeMemRep_of_node_slots hU hrep hclmul le_rfl (canonicalSchedule h).two_le_depth
+    ⟨0, (canonicalSchedule h).numNodes_pos 2⟩ (fun _ => False)
+    (fun o hwf _ => hwf.elim (hrba_pre o) fun ⟨hlo, hhi⟩ => hrba_pay o hlo hhi)
+    rfl rfl rfl (fun _ _ _ _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h0 hk => Eq.mpr (congrArg (InnerNodeRep _ _ _ _) (funext fun f => hk f id)) h0)
+    (fun _ h0 hk => Eq.mpr (congrArg (LeafNodeRep _ _ _ _) (funext fun f => hk f id)) h0)
+
+/-- Whole-bitstream frame congruence for `TreeMemRep` and `rootForestPot`: any memory mutation
+preserving the `clmul` table and every bitstream word in
+`[streamBase, streamBase + packedWords (layoutTotalBits h) 1 w)` preserves both
+`TreeMemRep h w base scheme st padCard` and `rootForestPot tl.fe`. -/
+theorem congrTreeMemRep_stream {w base padCard : ℕ}
+    {h : ValidRegime U V n R p_min q_min p_max q_max}
+    {scheme : DynamicMatching.Scheme
+      (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
+      ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
+    {st : (canonicalSchedule h).TreeState} {mem mem' : ℕ → ℕ}
+    (hU : U ≤ 2 ^ w)
+    (hrep : TreeMemRep h w base scheme st padCard mem)
+    (hcl : ClmulTabRep (canonicalTreeLayout h w base).dfs.sc.clmulBase
+      (clmulChunkBits (canonicalSchedule h).cap) w mem')
+    (hst : ∀ a, (canonicalTreeLayout h w base).mm.streamBase ≤ a →
+      a < (canonicalTreeLayout h w base).mm.streamBase +
+        packedWords (layoutTotalBits h) 1 w →
+      mem' a = mem a) :
+    let tl := canonicalTreeLayout h w base
+    TreeMemRep h w base scheme st padCard mem' ∧
+    rootForestPot tl.fe mem' = rootForestPot tl.fe mem := by
+  have hw_pos : 0 < w := (basic_widths_of_hU h hU).1
+  have r := canonical_region_order h
+  have hwth_le : workTmpHdrOffOf (canonicalSchedule h) ≤ layoutTotalBits h :=
+    (Nat.le_add_right _ _).trans
+      (r.wth_fbo.le.trans (r.fbo_pay.trans (r.pay_sl.trans r.sl_lt_tb.le)))
+  exact congrTreeMemRep_nonwork hU hrep hcl
+    (fun _ hhi => readBitsAt_congr_of_add_le hw_pos (hhi.trans hwth_le) hst)
+    (fun _ _ hhi =>
+      readBitsAt_congr_of_add_le hw_pos (hhi.trans (Nat.sub_le (layoutTotalBits h) 1)) hst)
+
+/-! ## Section 6: Non-Vacuity Witness -/
 
 /-- Closed `ValidRegime` witness with `4 ≤ depth` (from `Ops.exists_validRegime_four_le_depth`)
 instantiating `offSpine_disj_subtree` with `BitLayout.get_eq_of_disjoint` for a level-3 `.wait`
-write (on both `.seeds` and `.altSeeds`), `RootSubtreeRep.focus`, and
-`treeMemRep_iff_treeStoreRep` (quantified over `scheme`, `st`, `padCard`, and `mem`; `TreeMemRep`
-initialization is deferred under `#5349`). -/
+write (on both `.seeds` and `.altSeeds`), `RootSubtreeRep.focus`, `treeMemRep_iff_treeStoreRep`,
+workspace non-emptiness with `congrTreeMemRep_nonwork` on a single-bit workspace write, and
+`congrTreeMemRep_stream` on a word update immediately past the bitstream (quantified over
+`scheme`, `st`, `padCard`, and `mem`; `TreeMemRep` initialization is deferred under `#5349`). -/
 private example :
     ∃ (U V n R w : ℕ) (h : ValidRegime U V n R 1 1 1 1)
         (h4 : 4 ≤ (canonicalSchedule h).depth),
@@ -1363,19 +1532,49 @@ private example :
           ((ancSpineLayoutWith h .seeds (Or.inl rfl) 3 (by decide) h3 u₃).get r) row ∧
         OffSpineRep P w scheme st 3 h3 u₃
           ((offSpineLayoutWith h .seeds (Or.inl rfl) 3 h3 u₃).get r)) ∧
+      workTmpHdrOffOf P < forestBitOffOf P ∧
       (∀ scheme st padCard mem,
-        TreeMemRep h w 0 scheme st padCard mem ↔
-        TreeStoreRep h w scheme st padCard
-          ((coreLayout h w 0).get (ofMemStore w (totalSpaceWords h w) mem))) := by
-  obtain ⟨L, hreg, _, h4⟩ := exists_validRegime_four_le_depth
+        (TreeMemRep h w 0 scheme st padCard mem ↔
+          TreeStoreRep h w scheme st padCard
+            ((coreLayout h w 0).get (ofMemStore w (totalSpaceWords h w) mem))) ∧
+        (TreeMemRep h w 0 scheme st padCard mem →
+          let tl := canonicalTreeLayout h w 0
+          let mem' := writeBitsAt tl.mm.streamBase (workTmpHdrOffOf P) 1 w mem 1
+          let endW := tl.mm.streamBase + packedWords (layoutTotalBits h) 1 w
+          let mem'' := Function.update mem endW (mem endW + 1)
+          (TreeMemRep h w 0 scheme st padCard mem' ∧
+            rootForestPot tl.fe mem' = rootForestPot tl.fe mem) ∧
+          (TreeMemRep h w 0 scheme st padCard mem'' ∧
+            rootForestPot tl.fe mem'' = rootForestPot tl.fe mem))) := by
+  obtain ⟨L, hreg, hL1, h4⟩ := exists_validRegime_four_le_depth
+  let P := canonicalSchedule hreg
+  let tl := canonicalTreeLayout hreg (2 * L) 0
+  have hw_pos : 0 < 2 * L := by omega
+  have hws_lt : workTmpHdrOffOf P < forestBitOffOf P :=
+    (Nat.le_add_right _ _).trans_lt (canonical_region_order hreg).wth_fbo
   refine ⟨2 ^ (2 * L), 2, 2 ^ L, 2 ^ L, 2 * L, hreg, h4,
     fun sp hsp _ _ hmod => BitLayout.get_eq_of_disjoint _ hmod (fun _ => Set.notMem_empty _)
       (offSpine_disj_subtree hreg hsp (by decide) (Nat.le_of_succ_le h4) _ _),
     fun _ _ tc r row =>
       RootSubtreeRep.focus hreg (Or.inl rfl) (by decide) (Nat.le_of_succ_le h4) _ tc r row,
-    fun scheme st _ mem =>
-      treeMemRep_iff_treeStoreRep hreg le_rfl (fun _ => by omega) (Nat.zero_add _).le
-        scheme st mem⟩
+    hws_lt, fun scheme st _ mem =>
+      ⟨treeMemRep_iff_treeStoreRep hreg le_rfl (Nat.zero_add _).le scheme st mem,
+        fun hrep => ?_⟩⟩
+  let mem' := writeBitsAt tl.mm.streamBase (workTmpHdrOffOf P) 1 (2 * L) mem 1
+  have hcl := hrep.clmulRep.congr (mem' := mem') hw_pos fun _ _ ha2 =>
+    writeBitsAt_outside (base := tl.mm.streamBase) (k := 1) hw_pos
+      (Nat.lt_succ_self (workTmpHdrOffOf P)) mem 1 fun hs => Nat.not_le.mpr ha2 hs.1
+  let endW := tl.mm.streamBase + packedWords (layoutTotalBits hreg) 1 (2 * L)
+  let mem'' := Function.update mem endW (mem endW + 1)
+  have hcl'' := hrep.clmulRep.congr (mem' := mem'') hw_pos fun _ _ ha2 =>
+    Function.update_of_ne
+      (Nat.ne_of_lt (ha2.trans_le (Nat.le_add_right tl.mm.streamBase _))) _ _
+  exact ⟨congrTreeMemRep_nonwork le_rfl hrep hcl
+      (fun _ hhi => readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inr hhi) mem 1)
+      (fun _ hlo _ =>
+        readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inl (hws_lt.trans_le hlo)) mem 1),
+    congrTreeMemRep_stream le_rfl hrep hcl'' fun _ _ ha2 =>
+      Function.update_of_ne (Nat.ne_of_lt ha2) _ _⟩
 
 end Equiv
 

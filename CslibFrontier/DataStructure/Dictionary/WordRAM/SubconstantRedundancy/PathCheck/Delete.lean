@@ -38,8 +38,9 @@ rehashing (Section 5.5, Algorithm 4):
    `CheckDeletePathGoodPost`, `checkDeletePathGood_spec`)**: certifies uniform parameter-free
    `Realizes .exact` (`work = 0`) and a `Memory.FramedTriple` under strict `Fits w U` (required by
    top-level routing) and the post-deletion lower root bound `nLow 0 ≤ #((paddedDom d).erase z)`,
-   with no upper bound on `V` (only root-count and waiting-list-count headers are read, never value
-   payloads; the upper root bound follows from `WellFormedPadded`). Writes are confined to the
+   with no separate `V` bound beyond `TreeMemRep.val_le_two_pow` (only root-count and
+   waiting-list-count headers are read, never value payloads; the upper root bound follows from
+   `WellFormedPadded`). Writes are confined to the
    trinomial scratch buffer `Set.Ico base (base + scratchWords P w)`, leaving the `clmul` lookup
    table and the canonical bitstream outside the frame and preserving `TreeMemRep` and
    `rootForestPot` via `CanonicalCoordPost`.
@@ -560,7 +561,8 @@ structure CheckDeletePathGoodPost {U V n R p_min q_min p_max q_max : ℕ}
 `z` (`tag = 0` for real key `idx < U`, or `tag = 1` for sentinel key `U + idx` with `idx < n`)
 satisfying `P.nLow 0 ≤ ((P.paddedDom d).erase z).card`, returns `P.depth + 1` iff
 `st.seeds.AllGoodSeeds ((P.paddedDom d).erase z)` and otherwise the exact minimum failing level
-strictly below `P.depth`, under strict `Fits w U` (with no upper bound on `V`), modifying only the
+strictly below `P.depth`, under strict `Fits w U` (no separate `V` bound beyond
+`TreeMemRep.val_le_two_pow`), modifying only the
 trinomial scratch buffer `Set.Ico base (base + scratchWords P w)` and preserving `TreeMemRep` and
 `rootForestPot` in worst-case cost `checkDeletePathGoodCost P`. -/
 theorem checkDeletePathGood_spec

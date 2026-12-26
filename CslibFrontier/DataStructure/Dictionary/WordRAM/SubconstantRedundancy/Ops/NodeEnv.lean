@@ -12,7 +12,7 @@ import CslibFrontier.Computability.WordRAM.Realization.FramedLoop
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
-import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.RootStorage.Query
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSpace
 import CslibFrontier.Foundations.Data.Nat.Power
 import CslibFrontier.Tactic.Fits
 import CslibFrontier.Tactic.Realize
@@ -23,7 +23,7 @@ import CslibFrontier.Tactic.ValidProg
 
 Word-RAM environment builders and canonical split-leaf staging specialization (`#5349`,
 [LiLiangYuZhou2024], `arXiv:2310.20536v1`, Sections 5.3 and 5.6) over `Layout`, `Ops.Frame`,
-`Ops.Ready`, and `DfsLevelDesc`:
+`Ops.Ready`, `SubtreeSpace`, and `DfsLevelDesc`:
 1. `buildNodeInnerEnvGenProg` (`cost ≤ 48`, `∅`): inner-node `InnerTableEnv` (`2 ≤ ℓ < depth`).
 2. `buildNodeWaitEnvGenProg` (`cost ≤ 144`, `∅`): waiting-list `WaitListEnv` (`2 ≤ ℓ ≤ depth`).
 3. `stageLeaf_canonical_spec`: canonical `TreeMemRep` and `rootForestPot` preservation for
@@ -41,8 +41,7 @@ Word-RAM environment builders and canonical split-leaf staging specialization (`
   `buildNodeInnerEnvGenProg_framedTriple`, `buildNodeInnerEnv_canonical_spec`,
   `realizes_buildNodeWaitEnvGen`, `buildNodeWaitEnvGenProg_framedTriple`,
   `buildNodeWaitEnv_raw_spec`, `buildNodeWaitEnv_canonical_spec`, `canonical_leaf_stage_bounds`,
-  `stageLeaf_canonical_spec`, `exists_validRegime_four_le_depth`,
-  `exists_validRegime_three_le_depth`
+  `stageLeaf_canonical_spec`, `exists_validRegime_three_le_depth`
 
 ## Implementation notes
 Helper `_state_and_cost` lemmas support downstream callers of `buildNodeInnerEnvGenProg` and
@@ -347,7 +346,7 @@ private theorem innerEnvOfDesc_canonical {U V n R p_min q_min p_max q_max w base
   · simp only [ite_eq_right hlt3, ite_eq_left (Nat.le_of_not_lt hlt3), ite_eq_left hlt]
 
 /-- Canonical specialization of `buildNodeInnerEnvGenProg` over `canonicalTreeLayout h w base` for
-every inner node `(ℓ, u)` (`2 ≤ ℓ < depth`), deriving `V ≤ 2 ^ w` from `hrep.innerRep`. -/
+every inner node `(ℓ, u)` (`2 ≤ ℓ < depth`), taking `V ≤ 2 ^ w` from `hrep.val_le_two_pow`. -/
 theorem buildNodeInnerEnv_canonical_spec {U V n R p_min q_min p_max q_max w base padCard ℓ : ℕ}
     {h : ValidRegime U V n R p_min q_min p_max q_max}
     {scheme : DynamicMatching.Scheme (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
@@ -372,9 +371,7 @@ theorem buildNodeInnerEnv_canonical_spec {U V n R p_min q_min p_max q_max w base
       innerPayloadBits (nodeInnerTableEnv h w tl.mm.streamBase ℓ u.val) < layoutTotalBits h := by
   intro P tl prog
   have hir := hrep.innerRep ℓ h2 hlt u
-  have hV : V ≤ 2 ^ w := (canonicalSchedule_valBound h).symm.le.trans
-    (hir.val_lt_pow.trans (Nat.pow_le_pow_right Nat.two_pos hir.valBits_le_w))
-  have hrdy := canonical_seedEvalReady h hU hV hfr hrep.clmulRep
+  have hrdy := canonical_seedEvalReady h hU hrep.val_le_two_pow hfr hrep.clmulRep
   obtain ⟨hfb_pos, _, _⟩ := canonical_desc_bounds h hU
   have hrd_pre := canonical_levelDescAccessPre h hU hfr hrep.clmulRep hlt.le
   have hwth_tb := (canonical_workTmpHdr_bounds h).1.le.trans (canonical_workTmpHdr_bounds h).2.le
@@ -932,14 +929,6 @@ theorem canonical_leaf_stage_bounds {U V n R p_min q_min p_max q_max w base : �
     tl.mm.mmTabBitOff + (tl.mm.nLeaf + 1) * tl.mm.hdrBits < forestBitOffOf P ∧
     LeafSubBitOffPre w (tl.leafStageEnv, u.val) s := by
   intro P tl
-  have h1d : P.depth ≠ 0 := Nat.ne_of_gt (lt_of_lt_of_le (by decide) P.two_le_depth)
-  have hcu_pos : 1 ≤ leafChooseUn P := Nat.choose_pos (by
-    dsimp only [leafN, leafU, TreeSchedule.nLow]
-    rw [ite_eq_right h1d]
-    exact (Nat.sub_le _ _).trans ((Nat.le_add_right _ _).trans
-      (P.nHigh_le_two_pow_idBits P.depth (Nat.one_le_of_lt P.two_le_depth) le_rfl)))
-  have hsp_le : leafSpillHdrBitsOf P ≤ leafHdrBits P :=
-    max_le_max le_rfl (Nat.clog_mono_right _ (Nat.le_mul_of_pos_left _ hcu_pos))
   obtain ⟨_, _, hsp_wth⟩ := leaf_hdr_bounds (w := w) (base := base) h u
   have htab_wth : tl.mm.mmTabBitOff + (tl.mm.nLeaf + 1) * tl.mm.hdrBits ≤ workTmpHdrOffOf P := by
     dsimp only [tl, canonicalTreeLayout, canonicalMinimapEnv, canonicalMinimapReplaceLayout,
@@ -950,7 +939,7 @@ theorem canonical_leaf_stage_bounds {U V n R p_min q_min p_max q_max w base : �
     omega
   have hwth_lt : workTmpHdrOffOf P < forestBitOffOf P :=
     (Nat.le_add_right _ _).trans_lt (canonical_workTmpHdr_bounds h).1
-  exact ⟨hsp_le.trans (canonicalMinimapEnv_valid h hU tl.mm.streamBase).hdrBits_le_w,
+  exact ⟨canonical_leafSpillHdrBits_le_w h hU,
     (canonical_leafSub_bounds (w := w) (base := base) h u).trans_lt hwth_lt,
     hsp_wth.trans_lt hwth_lt, htab_wth.trans_lt hwth_lt,
     canonical_leaf_sub_pre h hU s u⟩
@@ -1023,109 +1012,14 @@ theorem stageLeaf_canonical_spec {U V n R p_min q_min p_max q_max w base padCard
   have hbelow : ∀ a, a < tl.mm.streamBase → s'.mem a = s.mem a := fun a ha =>
     hmod.2 a (ha.trans_le ((Nat.le_add_right _ _).trans hrdy.hfr_st)) fun hc =>
       (Nat.not_le.mpr ha) (Set.mem_Ico.mp hc).1
-  have hrf := rootOff_le tl.fe
-  exact ⟨hpre, hvh, hcost, hfr', hwf',
-    congrTreeMemRep_nonwork hU hrep (hrep.clmulRep.congr hw_pos fun a _ ha2 => hbelow a ha2)
-      (fun _ _ hhi => hread_disj _ _ (Or.inl hhi))
-      (fun _ _ hlo _ => hread_disj _ _ (Or.inr (hwth_fbo.le.trans hlo))),
-    hleaf_mm,
-    rootForestPot_eq_of_hdr_dir
-      (fun _ hlo _ => hread_disj _ _ (Or.inr (hwth_fbo.le.trans hlo)))
-      (fun _ hlo _ => hread_disj _ _ (Or.inr (hwth_fbo.le.trans
-        (hrf.1.trans (hrf.2.1.trans (hrf.2.2.1.trans (hrf.2.2.2.1.trans hlo))))))),
+  obtain ⟨hrep', hpot'⟩ := SubtreeSpace.congrTreeMemRep_nonwork hU hrep
+    (hrep.clmulRep.congr (mem' := s'.mem) hw_pos fun a _ ha2 => hbelow a ha2)
+    (fun _ hhi => hread_disj _ _ (Or.inl hhi))
+    (fun _ hlo _ => hread_disj _ _ (Or.inr (hwth_fbo.le.trans hlo)))
+  exact ⟨hpre, hvh, hcost, hfr', hwf', hrep', hleaf_mm, hpot',
     fun a ha => hbelow a (ha.trans_le ((Nat.le_add_right _ _).trans (Nat.le_add_right _ _)))⟩
 
 /-! ## Section 4: Closed Non-Vacuity Check -/
-
-private theorem witnessBase_23 : 23 ≤ thresholdLogN 1 1 :=
-  (by decide : 23 ≤ 2 ^ 5).trans ((Nat.pow_le_pow_right Nat.two_pos (by decide : 5 ≤ 250)).trans
-    ((Nat.le_mul_of_pos_right _ (Nat.two_pow_pos 50)).trans (two_pow_300_le_thresholdLogN 1 1)))
-
-private def witnessLogN : ℕ := 2 ^ thresholdN 1 1
-
-private theorem witnessRegime :
-    ValidRegime (2 ^ (2 * witnessLogN)) 2 (2 ^ witnessLogN) (2 ^ witnessLogN) 1 1 1 1 := by
-  have hlog : thresholdLogN 1 1 ≤ witnessLogN :=
-    ((Nat.lt_two_pow_self (n := thresholdLogN 1 1)).le.trans_eq
-      (thresholdN_eq 1 1).symm).trans Nat.lt_two_pow_self.le
-  have hU : (2 ^ witnessLogN) ^ (1 + 1) = (2 ^ (2 * witnessLogN)) ^ 1 := by
-    rw [show 1 + 1 = 2 from rfl, ← Nat.pow_mul, Nat.mul_comm witnessLogN 2, pow_one]
-  refine ⟨le_rfl, le_rfl, le_rfl, by decide, Nat.pow_le_pow_right Nat.two_pos hlog,
-    hU.le, hU.symm.le, Nat.two_pow_pos _, le_rfl, ?_⟩
-  rw [Nat.log_pow Nat.one_lt_two]
-  exact Nat.le_mul_of_pos_right _ Nat.one_le_two_pow
-
-private theorem witnessBaseRegime :
-    ValidRegime (thresholdN 1 1 ^ 2) 2 (thresholdN 1 1) (thresholdN 1 1) 1 1 1 1 :=
-  ⟨le_rfl, le_rfl, le_rfl, by decide, le_rfl, by rw [pow_one], by rw [pow_one],
-    (thresholdN_eq 1 1).symm ▸ Nat.two_pow_pos _, le_rfl, by
-      rw [thresholdN_eq, Nat.log_pow Nat.one_lt_two]
-      exact Nat.le_mul_of_pos_right _ (Nat.lt_of_lt_of_le (by decide) witnessBase_23)⟩
-
-private theorem witnessRegime_depth : 4 ≤ (canonicalSchedule witnessRegime).depth := by
-  have h23 := witnessBase_23
-  have hlog2 : Nat.log 2 (Nat.log 2 (thresholdN 1 1)) = Nat.log 2 (thresholdLogN 1 1) := by
-    rw [thresholdN_eq 1 1, Nat.log_pow Nat.one_lt_two]
-  have ht300 : 300 ≤ Nat.log 2 (thresholdLogN 1 1) :=
-    witnessBaseRegime.three_hundred_le_log_log.trans_eq hlog2
-  have h2ls : 2 ^ Nat.logStar (2 ^ witnessLogN) ≤ 128 * (Nat.log 2 (thresholdLogN 1 1) + 1) := by
-    have hls1 : Nat.logStar (2 ^ witnessLogN) = Nat.logStar witnessLogN + 1 :=
-      (Nat.logStar_of_two_le witnessRegime.two_le_n).trans
-        (congrArg (· + 1) (congrArg Nat.logStar (Nat.clog_pow _ _ Nat.one_lt_two)))
-    have hls2 : Nat.logStar witnessLogN = Nat.logStar (thresholdN 1 1) + 1 := by
-      have hn0_pos : 1 ≤ thresholdN 1 1 := Nat.one_le_two_pow.trans_eq (thresholdN_eq 1 1).symm
-      exact (Nat.logStar_of_two_le (Nat.pow_le_pow_right Nat.two_pos hn0_pos)).trans
-        (congrArg (· + 1) (congrArg Nat.logStar (Nat.clog_pow _ _ Nat.one_lt_two)))
-    have hb := witnessBaseRegime.two_pow_logStar_le_log_log
-    rw [hls1, hls2, Nat.pow_add, Nat.pow_add]
-    omega
-  have htK : 2 ^ 11 * (Nat.log 2 (thresholdLogN 1 1) - 11) ≤ thresholdLogN 1 1 :=
-    (Nat.mul_le_mul_left (2 ^ 11) Nat.lt_two_pow_self.le).trans
-      ((Nat.pow_add 2 11 _).symm.le.trans
-        ((Nat.pow_le_pow_right Nat.two_pos (by omega)).trans (Nat.pow_log_le_self 2 (by omega))))
-  rw [show 2 ^ 11 = 2048 from by decide] at htK
-  let M := max minRedundancyRatio (2 ^ Nat.logStar (2 ^ witnessLogN))
-  let r := redundancyRatio (2 ^ witnessLogN) (2 ^ witnessLogN)
-  have hM_pos : 0 < M := (Nat.two_pow_pos _).trans_le (le_max_right _ _)
-  have hM_le : M ≤ 128 * (Nat.log 2 (thresholdLogN 1 1) + 1) := by
-    dsimp only [M, minRedundancyRatio]
-    omega
-  have hM_le_n : M ≤ 2 ^ witnessLogN :=
-    (by omega : M ≤ thresholdLogN 1 1).trans
-      (((Nat.lt_two_pow_self (n := thresholdLogN 1 1)).le.trans_eq (thresholdN_eq 1 1).symm).trans
-        ((Nat.lt_two_pow_self (n := thresholdN 1 1)).le.trans
-          (Nat.lt_two_pow_self (n := witnessLogN)).le))
-  have hdiv_pos : 1 ≤ (2 ^ witnessLogN) / M :=
-    (Nat.le_div_iff_mul_le hM_pos).mpr ((one_mul M).symm ▸ hM_le_n)
-  have hr_le : r ≤ 2 * M := by
-    dsimp only [r, redundancyRatio, effRedundancy]
-    rw [max_eq_right hdiv_pos, min_eq_right (Nat.div_le_self _ _), max_eq_left hdiv_pos]
-    refine Nat.div_le_of_le_mul ((Nat.lt_mul_div_succ _ (b := M) hM_pos).le.trans ?_)
-    have hmul := Nat.mul_le_mul_left M
-      (by omega : (2 ^ witnessLogN) / M + 1 ≤ 2 * ((2 ^ witnessLogN) / M))
-    rw [Nat.mul_left_comm M 2, ← Nat.mul_assoc, Nat.mul_comm (2 * M)] at hmul
-    exact hmul
-  have hit3 : Nat.iterLog 3 (2 ^ witnessLogN) = thresholdLogN 1 1 := by
-    rw [Nat.iterLog_succ, Nat.iterLog_succ, Nat.iterLog_succ, Nat.iterLog_zero,
-      Nat.log_pow Nat.one_lt_two, witnessLogN, Nat.log_pow Nat.one_lt_two,
-      thresholdN_eq 1 1, Nat.log_pow Nat.one_lt_two]
-  by_contra hlt
-  rw [canonicalSchedule_depth] at hlt
-  change ¬ 4 ≤ treeDepth (2 ^ (2 * witnessLogN)) r at hlt
-  have hle := hit3.symm.le.trans ((Nat.iterLog_mono 3 (Nat.pow_le_pow_right Nat.two_pos
-    (Nat.le_mul_of_pos_left witnessLogN Nat.two_pos))).trans ((Nat.iterLog_anti_left _
-    (by omega : treeDepth (2 ^ (2 * witnessLogN)) r ≤ 3)).trans
-    (iterLog_treeDepth_le witnessRegime.one_le_redundancyRatio)))
-  dsimp only [r] at hr_le
-  omega
-
-/-- Closed existence witness of a `ValidRegime` with `U = 2 ^ (2 * L)`, `V = 2`, and
-`n = R = 2 ^ L` (`1 ≤ L`) whose canonical schedule satisfies `4 ≤ depth`, for non-vacuity checks
-over inner levels `3 ≤ ℓ < depth`. -/
-theorem exists_validRegime_four_le_depth :
-    ∃ (L : ℕ) (h : ValidRegime (2 ^ (2 * L)) 2 (2 ^ L) (2 ^ L) 1 1 1 1),
-      1 ≤ L ∧ 4 ≤ (canonicalSchedule h).depth :=
-  ⟨witnessLogN, witnessRegime, Nat.one_le_two_pow, witnessRegime_depth⟩
 
 /-- Closed existence witness of a `ValidRegime` with `U = 2 ^ (2 * L)`, `V = 2`, and
 `n = R = 2 ^ L` whose canonical schedule satisfies `3 ≤ depth`, for non-vacuity checks over inner
@@ -1149,21 +1043,22 @@ private example :
         BuildNodeInnerEnvPre w (((innerParamsOf tl, sub3ParamsOf tl), 3), 0) s ∧
         BuildNodeWaitEnvPre w ((waitParamsOf tl, 2), 0) s ∧
         StageLeafHdrPre w (tl.leafStageEnv, 0) s := by
-  have hU_le := Nat.pow_le_pow_right Nat.two_pos (Nat.le_succ (2 * witnessLogN))
-  have hV_le : 2 ≤ 2 ^ (2 * witnessLogN + 1) :=
+  obtain ⟨L, h, _, hd4⟩ := exists_validRegime_four_le_depth
+  have hU_le := Nat.pow_le_pow_right Nat.two_pos (Nat.le_succ (2 * L))
+  have hV_le : 2 ≤ 2 ^ (2 * L + 1) :=
     (by decide : 2 ≤ 2 ^ 1).trans (Nat.pow_le_pow_right Nat.two_pos (Nat.le_add_left 1 _))
-  have hd3 : 3 ≤ (canonicalSchedule witnessRegime).depth := Nat.le_of_succ_le witnessRegime_depth
-  refine ⟨2 ^ (2 * witnessLogN), 2, 2 ^ witnessLogN, 2 ^ witnessLogN, 2 * witnessLogN + 1, 0,
-    witnessRegime, hU_le, hV_le, hd3, fun scheme st padCard s hfr hwf hrep =>
+  have hd3 : 3 ≤ (canonicalSchedule h).depth := Nat.le_of_succ_le hd4
+  refine ⟨2 ^ (2 * L), 2, 2 ^ L, 2 ^ L, 2 * L + 1, 0,
+    h, hU_le, hV_le, hd3, fun scheme st padCard s hfr hwf hrep =>
     ⟨(buildNodeInnerEnv_canonical_spec hU_le hfr hrep le_rfl hd3
-        ⟨0, (canonicalSchedule witnessRegime).numNodes_pos 2⟩).1,
-      (buildNodeInnerEnv_canonical_spec hU_le hfr hrep (by decide) witnessRegime_depth
-        ⟨0, (canonicalSchedule witnessRegime).numNodes_pos 3⟩).1,
+        ⟨0, (canonicalSchedule h).numNodes_pos 2⟩).1,
+      (buildNodeInnerEnv_canonical_spec hU_le hfr hrep (by decide) hd4
+        ⟨0, (canonicalSchedule h).numNodes_pos 3⟩).1,
       (buildNodeWaitEnv_canonical_spec hU_le hfr hrep le_rfl
-        (canonicalSchedule witnessRegime).two_le_depth
-        ⟨0, (canonicalSchedule witnessRegime).numNodes_pos 2⟩).1,
+        (canonicalSchedule h).two_le_depth
+        ⟨0, (canonicalSchedule h).numNodes_pos 2⟩).1,
       (stageLeaf_canonical_spec hU_le hfr hwf hrep
-        ⟨0, (canonicalSchedule witnessRegime).numNodes_pos _⟩).1⟩⟩
+        ⟨0, (canonicalSchedule h).numNodes_pos _⟩).1⟩⟩
 
 end Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops
 

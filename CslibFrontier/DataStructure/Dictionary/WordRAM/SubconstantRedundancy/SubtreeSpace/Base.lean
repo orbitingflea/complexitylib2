@@ -1211,6 +1211,8 @@ structure TreeStoreRep {U V n R p_min q_min p_max q_max : ℕ}
       ((canonicalSchedule h).nLow (canonicalSchedule h).depth))
     (st : (canonicalSchedule h).TreeState) (padCard : ℕ)
     (r : AddressSpaceStore CoreRegion) : Prop where
+  /-- Value-universe bound ensuring every value fits in a single `w`-bit word. -/
+  val_le_two_pow : V ≤ 2 ^ w
   /-- Four-Russians carryless-multiplication table in `CoreRegion.clmul`. -/
   clmulRep : ClmulTabRep 0 (clmulChunkBits (canonicalSchedule h).cap) w ((r .clmul).packWords w)
   /-- Sentinel counter and `1`-bit pad-cardinality flag in `CoreRegion.hdr`. -/
@@ -1606,8 +1608,8 @@ theorem TreeStoreRep.of_node_write {h : ValidRegime U V n R p_min q_min p_max q_
   obtain ⟨cnts, vals, hpool, hfor⟩ := hrep.forest
   obtain ⟨hhdr, htabs⟩ := hdr_tabs_of_toBits hsc (hport .hdr (Or.inl rfl))
     (hport .tabs (Or.inr (Or.inl rfl))) hrep.hdrRep hrep.tabsRep
-  refine ⟨hcl, hhdr, htabs, htop.trans (htop_eq.symm ▸ hrep.topSeedRep), cnts, vals, ?_,
-    fun u₁ => ?_⟩
+  refine ⟨hrep.val_le_two_pow, hcl, hhdr, htabs, htop.trans (htop_eq.symm ▸ hrep.topSeedRep),
+    cnts, vals, ?_, fun u₁ => ?_⟩
   · simp only [SharedRootPoolRep, hport .rootPoolDir (Or.inr (Or.inr rfl)), hpv_eq]
     exact hpool
   rcases eq_or_ne u₁ (P.ancestorAt (Nat.one_le_of_lt h2) u) with rfl | hu1
@@ -1689,7 +1691,8 @@ theorem TreeStoreRep.of_rootForest_write {h : ValidRegime U V n R p_min q_min p_
     dsimp only [BitSpan.get, rootSpanWith]
     rw [hsd]
     exact (hfor u₁).rootNode.seed_eq
-  refine ⟨hcl, hhdr, htabs, ?_, cnts', vals', hpool', fun u₁ => ⟨hrn' u₁, fun b => ?_⟩⟩
+  refine ⟨hrep.val_le_two_pow, hcl, hhdr, htabs, ?_, cnts', vals', hpool',
+    fun u₁ => ⟨hrn' u₁, fun b => ?_⟩⟩
   · dsimp only [BitSpan.get, topSeedSpan]
     rw [htop, hsd]
     exact hrep.topSeedRep

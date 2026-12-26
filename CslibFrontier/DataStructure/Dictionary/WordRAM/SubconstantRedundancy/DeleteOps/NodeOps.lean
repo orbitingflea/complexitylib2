@@ -14,6 +14,7 @@ import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layo
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSample.LoopGeom
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSpace
 import CslibFrontier.Tactic.StrideOmega
 
 /-!
@@ -28,11 +29,13 @@ Section 5.6 and workspace scratch reuse toward Section 5.5, Algorithm 4). Provid
    `descFieldBits`-wide fields per level `0 ≤ ℓ ≤ depth` inside
    `[workPathOffOf P, workRadixArrOffOf P)`, together with bounds, slot disjointness, and
    `treeMemRep_of_workPath_write` for any `writeBitsAt` inside
-   `[workTmpHdrOffOf P, forestBitOffOf P)`. All canonical lemmas here require only `U ≤ 2 ^ w` (no
-   `V` bound).
+   `[workTmpHdrOffOf P, forestBitOffOf P)`. All canonical lemmas here require only `U ≤ 2 ^ w` as a
+   separate word-width premise (the read/write specs need no `V` bound;
+   `treeMemRep_of_workPath_write` carries `V ≤ 2 ^ w` via `TreeMemRep.val_le_two_pow`).
 2. **Waiting-list head peek and uniform removal:** `waitPeekPrevGenProg` (`cost ≤ 2`, read-only,
    reusing `InnerStorageWait.WaitPopPre`) returning the parent ID of the head entry of a nonempty
-   `WaitingList`, and `nodeRemoveWaitSubGenProg` (`cost ≤ 162`, pre-forest frame, `U ≤ 2 ^ w` only)
+   `WaitingList`, and `nodeRemoveWaitSubGenProg` (`cost ≤ 162`, pre-forest frame, `U ≤ 2 ^ w` with
+   no separate `V` bound beyond `TreeMemRep.val_le_two_pow`)
    refining `TreeState.removeWaitAtNode` with `UpdateOps.PreWorkUpdatePost` (preserving slices at or
    above `workTmpHdrOffOf P`).
 3. **Uniform non-root pop-and-replace:** `nodeReplaceSubGenProg` (requiring `U ≤ 2 ^ w` and
@@ -373,11 +376,9 @@ theorem treeMemRep_of_workPath_write
   have hcl := hrep.clmulRep.congr (mem' := mem') hw_pos fun _ _ ha2 =>
     writeBitsAt_outside (base := tl.mm.streamBase) (k := width) hw_pos hpos mem val
       fun hs => Nat.not_le.mpr ha2 hs.1
-  exact ⟨congrTreeMemRep_nonwork hU hrep hcl
-      (fun _ _ hb => readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inr (hb.trans hlo)) mem val)
-      (fun _ _ ha _ => readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inl (hhi.trans ha)) mem val),
-    (root_and_pot_congr (mem' := mem') hrep.rootRep fun _ _ ha _ =>
-      readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inl (hhi.trans ha)) mem val).2⟩
+  exact SubtreeSpace.congrTreeMemRep_nonwork hU hrep hcl
+    (fun _ hb => readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inr (hb.trans hlo)) mem val)
+    (fun _ ha _ => readBitsAt_writeBitsAt_of_disjoint hw_pos (Or.inl (hhi.trans ha)) mem val)
 
 /-! ## Section 2: Waiting-List Head Peek and Uniform Removal -/
 
@@ -631,7 +632,8 @@ private theorem preWork_of_leaf_wait_write
   exact ⟨hfr_t, hwf_t, hrep', hpot', fun o wd ho => hfrm o wd (Or.inr (hbd.le.trans ho))⟩
 
 /-- Canonical specification for `nodeRemoveWaitSubGenProg` at any non-root node `(ℓ, u)`
-(`2 ≤ ℓ ≤ depth`, no `V` bound required): establishes `NodeRemoveWaitSubPre` and a cost-`162`
+(`2 ≤ ℓ ≤ depth`, no separate `V` bound beyond `TreeMemRep.val_le_two_pow`): establishes
+`NodeRemoveWaitSubPre` and a cost-`162`
 `Memory.FramedTriple` confined to the pre-forest bitstream word slice returning
 `PreWorkUpdatePost` for `st.removeWaitAtNode ℓ h2 hℓ u k` (preserving `rootForestPot` and every
 bitstream slice starting at or above `workTmpHdrOffOf P`). -/
@@ -977,7 +979,7 @@ private theorem nodeReplaceSub_inner_spec
       (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
       ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
     {st : (canonicalSchedule h).TreeState} {s : Memory.State}
-    (hU : U ≤ 2 ^ w) (hV : V ≤ 2 ^ w) (hfr : base + totalSpaceWords h w ≤ s.frontier)
+    (hU : U ≤ 2 ^ w) (hfr : base + totalSpaceWords h w ≤ s.frontier)
     (hwf : Memory.WellFormed w s) (hrep : TreeMemRep h w base scheme st padCard s.mem)
     (h2 : 2 ≤ ℓ) (hlt : ℓ < (canonicalSchedule h).depth)
     (u : Fin ((canonicalSchedule h).numNodes ℓ))
@@ -1009,7 +1011,7 @@ private theorem nodeReplaceSub_inner_spec
   have wp := canonical_waitPop_step hU hfr hwf hrep h2 hlt.le u hne hpop
   have hp₁ := preWork_of_inner_wait_write hU hfr hrep h2 hlt u wait' wp.bd_wth wp.fr_eq
     wp.wf₁ wp.mod₁ wp.wait₁ wp.frame₁
-  have hrdy₁ := canonical_seedEvalReady h hU hV wp.fr₁ hp₁.rep.clmulRep
+  have hrdy₁ := canonical_seedEvalReady h hU hrep.val_le_two_pow wp.fr₁ hp₁.rep.clmulRep
   obtain ⟨hbi_p, hbi_s, hbi_v, hbi_m, hbi_r, hmbd, hpbd⟩ :=
     buildNodeInnerEnv_canonical_spec hU wp.fr₁ hp₁.rep h2 hlt u
   have hir₁ := hp₁.rep.innerRep ℓ h2 hlt u
@@ -1190,7 +1192,7 @@ theorem nodeReplaceSub_spec
             readBitsAt tl.mm.streamBase off width w s.mem := by
   by_cases hlt : ℓ < (canonicalSchedule h).depth
   · simpa only [dite_eq_left hlt] using
-      nodeReplaceSub_inner_spec hU hV.le hfr hwf hrep h2 hlt u hne hpop kOld hold hnew qNew vNew
+      nodeReplaceSub_inner_spec hU hfr hwf hrep h2 hlt u hne hpop kOld hold hnew qNew vNew
   · obtain rfl : ℓ = (canonicalSchedule h).depth := Nat.le_antisymm hℓ (Nat.not_lt.mp hlt)
     simpa only [dite_eq_right (lt_irrefl (canonicalSchedule h).depth)] using
       nodeReplaceSub_leaf_spec hU hV hfr hwf hrep u hne hpop kOld hold hnew qNew vNew

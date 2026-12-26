@@ -33,7 +33,7 @@ the full-tree Word-RAM representation invariant (`SplitLeafRep`, `TreeMemRep`):
    `3 ≤ depth`, `leafSub2BaseOff` otherwise) and proves `Memory.FramedTriple` (`memoryCost` `0`,
    `10`, and `12`), `SplitLeafRep` ↔ `LeafMinimapRep` transport, and `Realizes .exact`
    certificates for `leafSubBitOffGenProg`, `stageLeafHdrGenProg`, and `commitLeafHdrGenProg`.
-4. **Full-tree representation invariant**: couples `ClmulTabRep`, `extractScheme`,
+4. **Full-tree representation invariant**: couples `V ≤ 2 ^ w`, `ClmulTabRep`, `extractScheme`,
    `MinimapTablesRep`, `MinimapTransRep`, `ChooseTabRep`, `LevelDescTableRep`, `DfsLookupTabRep`,
    `Sub3SubtreeMatches`, `RootStorageRep`, `InnerTableRep`, `WaitingListRep`, `SplitLeafRep`,
    sentinel count (`bitOffset = 0`), and pad-cardinality flag (`bitOffset = sentCountBits`) into
@@ -1045,6 +1045,9 @@ structure TreeMemRep {U V n R p_min q_min p_max q_max : ℕ}
     (st : (canonicalSchedule h).TreeState)
     (padCard : ℕ)
     (mem : ℕ → ℕ) : Prop where
+  /-- Value-universe bound ensuring every value fits in a single `w`-bit word (also implied by
+  `innerRep` when `3 ≤ (canonicalSchedule h).depth`). -/
+  val_le_two_pow : V ≤ 2 ^ w
   /-- Four-Russians carryless-multiplication table invariant at `tl.dfs.sc.clmulBase`. -/
   clmulRep :
     let tl := canonicalTreeLayout h w base

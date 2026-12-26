@@ -10,8 +10,8 @@ module
 public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.RouteZero
 import CslibFrontier.Computability.WordRAM.Realization.FramedLoop
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
-import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSpace
 import CslibFrontier.Tactic.ValidProg.Cost
 
 /-!
@@ -28,7 +28,7 @@ edge `m ↔ m + 1` coordinate steps over `LevelCoordWord`, `DescLookupEnv`, and 
 2. **Inverse level `1 → 0` routing (`routeOneZeroInvGenProg`)**: composes `buildPrimZeroOneGenProg`
    with `coordOneToPrimZeroGenProg`, certified with `RouteOneZeroInvPre`,
    `realizes_routeOneZeroInvGen` (`Realizes .exact`), and canonical `routeOneZeroInv_spec` under
-   `U ≤ 2 ^ w` (without requiring `V ≤ 2 ^ w`).
+   `U ≤ 2 ^ w` (no separate `V` premise beyond `TreeMemRep.val_le_two_pow`).
 3. **Runtime edge parameter builder (`buildEdgeStepCoordGenProg`)**: reads `LevelDesc` rows `m`
    and `m + 1` via `readLevelDescGenProg` and assembles `StepCoordParams` via
    `buildStepCoordGenProg` (`cost ≤ 96`, frame `∅`), certified with `BuildEdgeStepCoordPre`,
@@ -170,11 +170,10 @@ private theorem lift_canonical_coord_step
   have hsb : (canonicalTreeLayout h w base).mm.streamBase =
       base + scratchWords (canonicalSchedule h) w + clmulWords (canonicalSchedule h) w := rfl
   have hst_fr := (canonical_streamBase_add_eq (w := w) (base := base) h).le.trans hfr
-  obtain ⟨hrep', hpot'⟩ := congrTreeMemRep_stream
-    (Nat.zero_lt_of_lt hrdy'.h2bTri_lt) hU hrep hrdy'.htab fun a ha hhi =>
-      hmod.2 a (hhi.trans_le hst_fr) fun haS => by
-        have hlt := (Set.mem_Ico.mp haS).2
-        omega
+  obtain ⟨hrep', hpot'⟩ := SubtreeSpace.congrTreeMemRep_stream hU hrep hrdy'.htab fun a ha hhi =>
+    hmod.2 a (hhi.trans_le hst_fr) fun haS => by
+      have hlt := (Set.mem_Ico.mp haS).2
+      omega
   exact ⟨hres, hfr', hwf', hrep', hpot'⟩
 
 /-! ## Section 2: Inverse Level `1 → 0` Routing (`routeOneZeroInvGenProg`) -/
@@ -207,7 +206,7 @@ theorem realizes_routeOneZeroInvGen :
 level-`1` coordinate `c₁` back to `(xL₀.val, xR₀.val)` matching
 `(st.seeds.primZeroToOneEquiv.trans st.seeds.primOneToCoordOneEquiv).symm c₁` in
 `cost ≤ 96 + (idCompressorCostBound P 1 P.cap + routerRoundCostBound P 0 P.cap)` under
-`U ≤ 2 ^ w` (without requiring `V ≤ 2 ^ w`), modifying only the scratch buffer
+`U ≤ 2 ^ w` (no separate `V` premise beyond `TreeMemRep`), modifying only the scratch buffer
 `Set.Ico base (base + scratchWords P w)` and preserving `TreeMemRep` and `rootForestPot`. -/
 theorem routeOneZeroInv_spec
     {U V n R p_min q_min p_max q_max w base padCard : ℕ}
@@ -559,7 +558,7 @@ theorem stepGlobalCoordFwd_raw_spec
 /-- Canonical `Memory.FramedTriple` specification for `stepGlobalCoordFwdGenProg`: advances
 `cm : P.LevelCoord m` (`1 ≤ m < depth`) to `st.seeds.stepCoordEquiv h1 hm cm` in
 `cost ≤ 96 + (routerRoundCostBound P m P.cap + idCompressorCostBound P (m + 1) P.cap)` under
-`U ≤ 2 ^ w` (without requiring `V ≤ 2 ^ w`), modifying only the scratch buffer
+`U ≤ 2 ^ w` (no separate `V` premise beyond `TreeMemRep`), modifying only the scratch buffer
 `Set.Ico base (base + scratchWords P w)` and preserving `TreeMemRep` and `rootForestPot`. -/
 theorem stepGlobalCoordFwd_spec
     {U V n R p_min q_min p_max q_max w base padCard m : ℕ}
@@ -683,7 +682,7 @@ theorem stepGlobalCoordInv_raw_spec
 `cnext : P.LevelCoord (m + 1)` (`1 ≤ m < depth`) back to
 `(st.seeds.stepCoordEquiv h1 hm).symm cnext` in
 `cost ≤ 96 + (idCompressorCostBound P (m + 1) P.cap + routerRoundCostBound P m P.cap)` under
-`U ≤ 2 ^ w` (without requiring `V ≤ 2 ^ w`), modifying only the scratch buffer
+`U ≤ 2 ^ w` (no separate `V` premise beyond `TreeMemRep`), modifying only the scratch buffer
 `Set.Ico base (base + scratchWords P w)` and preserving `TreeMemRep` and `rootForestPot`. -/
 theorem stepGlobalCoordInv_spec
     {U V n R p_min q_min p_max q_max w base padCard m : ℕ}

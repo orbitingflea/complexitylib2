@@ -1093,8 +1093,9 @@ structure StageLeafHdrPost {U V n R p_min q_min p_max q_max : ℕ}
       readBitsAt (canonicalTreeLayout h w base).mm.streamBase off width w s.mem
 
 /-- Stage leaf `u`'s packed minimap header from any state `s` satisfying
-`AgreesStaticWith h w base s_base s` against a `TreeMemRep` base state `s_base` (no `V` bound,
-`Memory.WellFormed w s_base`, or `SeedsAndDescReady` required): establishes `StageLeafHdrPre` and
+`AgreesStaticWith h w base s_base s` against a `TreeMemRep` base state `s_base` (no separate `V`
+bound beyond `TreeMemRep.val_le_two_pow`, and no `Memory.WellFormed w s_base` or
+`SeedsAndDescReady` required): establishes `StageLeafHdrPre` and
 a pre-forest `Memory.FramedTriple` (`cost ≤ 10`). -/
 theorem stageLeafHdr_of_base
     {U V n R p_min q_min p_max q_max w base padCard : ℕ}

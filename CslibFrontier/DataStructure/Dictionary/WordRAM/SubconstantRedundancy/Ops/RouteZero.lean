@@ -12,13 +12,14 @@ public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundan
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSpace
 
 /-!
 # Canonical Level `0 → 1` Routing Specifications on `TreeLayout` and `TreeMemRep`
 
 Original formalization infrastructure toward `#5349` ([LiLiangYuZhou2024], `arXiv:2310.20536v1`,
 Section 5.1 and Section 5.6). Connects the `Ops.RouteZeroProg` Word-RAM programs to the canonical
-`TreeLayout` and `TreeMemRep` invariants (`Ops.Ready`, `Ops.Frame`):
+`TreeLayout` and `TreeMemRep` invariants (`Ops.Ready`, `Ops.Frame`, `SubtreeSpace`):
 
 1. **Canonical seed bounds (`canonical_seedBound`)**: proves that every per-node hash seed slice
    `[off, off + nodeHashSeedBits ℓ)` fits inside `workTmpHdrOffOf P` (`≤ layoutTotalBits h` and
@@ -26,11 +27,12 @@ Section 5.1 and Section 5.6). Connects the `Ops.RouteZeroProg` Word-RAM programs
 2. **Layout projections and canonical parameter builder (`descEnvOf`, `routeZeroEnvOf`,
    `buildPrimZeroOne_canonical_spec`)**: extracts `DescLookupEnv` and `RouteZeroEnv` from
    `TreeLayout` and proves `BuildZeroOneStepPre` and `Memory.FramedTriple` (`cost ≤ 96`, frame `∅`)
-   recovering `mkPrimZeroOneParams` under `U ≤ 2 ^ w` (without requiring `V ≤ 2 ^ w`).
+   recovering `mkPrimZeroOneParams` under `U ≤ 2 ^ w` (no separate `V` premise beyond `TreeMemRep`).
 3. **Top-level key routing (`routeKeyToCoordOne_spec`)**: proves `RouteKeyToCoordOnePre` and
    `Memory.FramedTriple` for `routeKeyToCoordOneGenProg` (`cost ≤ 96 + routerRoundCostBound P 0
    P.cap + idCompressorCostBound P 1 P.cap`), mapping `(tag, idx)` to `st.seeds.levelCoordEquiv 1`
-   under strict `Fits w U` (`U < 2 ^ w`, without requiring `V ≤ 2 ^ w`) while modifying only the
+   under strict `Fits w U` (`U < 2 ^ w`, no separate `V` premise beyond `TreeMemRep`) while
+   modifying only the
    scratch buffer `Set.Ico base (base + scratchWords P w)` and preserving `TreeMemRep` and
    `rootForestPot`.
 
@@ -290,8 +292,9 @@ theorem canonical_scratchSafe_sub {U V n R p_min q_min p_max q_max w base L₀ c
 /-- Canonical `Memory.FramedTriple` specification for `routeKeyToCoordOneGenProg`: routes
 `(tag, idx)` (`tag = 0` for real key `u : Fin U`, `tag = 1` for sentinel key `i : Fin n`) to
 `st.seeds.levelCoordEquiv 1` in `cost ≤ 96 + routerRoundCostBound P 0 P.cap +
-idCompressorCostBound P 1 P.cap` under strict `Fits w U` (`U < 2 ^ w`, without requiring
-`V ≤ 2 ^ w`), modifying only the scratch buffer `Set.Ico base (base + scratchWords P w)` and
+idCompressorCostBound P 1 P.cap` under strict `Fits w U` (`U < 2 ^ w`, no separate `V` premise
+beyond `TreeMemRep.val_le_two_pow`), modifying only the scratch buffer
+`Set.Ico base (base + scratchWords P w)` and
 preserving `TreeMemRep` and `rootForestPot`. -/
 theorem routeKeyToCoordOne_spec
     {U V n R p_min q_min p_max q_max w base padCard tag idx : ℕ}
@@ -372,8 +375,7 @@ theorem routeKeyToCoordOne_spec
       exact canonical_scratchSafe_sub rfl
         (hrdy.hrouter_tri_ready 0 (Nat.zero_lt_two.trans_le P.two_le_depth) hdt0) ha
   obtain ⟨hr, hfr', hwf', hrdy', _, _⟩ := hft_seed.post
-  obtain ⟨hrep', hpot'⟩ := congrTreeMemRep_stream
-    (lt_of_le_of_lt (Nat.zero_le _) hrdy.h2bTri_lt) hfitU.le hrep hrdy'.htab
+  obtain ⟨hrep', hpot'⟩ := SubtreeSpace.congrTreeMemRep_stream hfitU.le hrep hrdy'.htab
     fun a ha _ => hft_seed.mem_eq_of_frontier_eq hfr' a fun haS => by
       have ha2 := (Set.mem_Ico.mp haS).2
       dsimp only [P, tl, canonicalTreeLayout, canonicalMinimapEnv] at ha ha2

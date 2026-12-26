@@ -29,7 +29,8 @@ Section 5.3, Algorithm 3 `DeleteAndGetQuotient`). Composes `Ops.RouteZero`, `Ops
    `(nodeAt j z, idAt j z)` into `workPathBitOff` fields `0` and `1` via
    `PathCheck.insWritePathPairGenProg` to establish `PathCheck.InsPathOk`, and returning
    `((nodeAt 1 z).val, (idAt depth z).val)` in at most `P.depth * (maxEdgeCost P + 104)` memory
-   calls (`96 + 8 = 104` fixed calls per level) under strict `Fits w U` (no `V` bound).
+   calls (`96 + 8 = 104` fixed calls per level) under strict `Fits w U` (no separate `V` bound
+   beyond `TreeMemRep.val_le_two_pow`).
 2. **Generalized Algorithm 3 (`deleteFromGenProg`)**: for any `1 ≤ m₀ ≤ P.depth` with pre-staged
    field-`0` path nodes `nodeAt j x` (`1 ≤ j ≤ m₀`), runs the iterative two-pass realization of
    `TreeSchedule.TreeState.deleteAndGetQuotient` at level `m₀`: `m₀ - 1` downward steps (`166`
@@ -1371,8 +1372,9 @@ end Canon
 /-- Canonical `RecordKeyPathPre` and `Memory.FramedTriple` specification for
 `recordKeyPathGenProg`: routes `z` (`tag = 0` for `idx < U`, `tag = 1` for `U + idx` with `idx < n`)
 across levels `1 .. P.depth`, establishes `PathCheck.InsPathOk` through `P.depth`, and returns
-`((nodeAt 1 z).val, (idAt P.depth z).val)` under strict `Fits w U` (no `V` bound,
-`WellFormedPadded`, or membership hypothesis), modifying only `Ops.queryModSet h w base`. -/
+`((nodeAt 1 z).val, (idAt P.depth z).val)` under strict `Fits w U` (no separate `V` bound beyond
+`TreeMemRep.val_le_two_pow`, and no `WellFormedPadded` or membership hypothesis), modifying only
+`Ops.queryModSet h w base`. -/
 theorem recordKeyPath_spec {U V n R p_min q_min p_max q_max w base padCard tag idx : ℕ}
     {h : ValidRegime U V n R p_min q_min p_max q_max}
     {scheme : DynamicMatching.Scheme (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
