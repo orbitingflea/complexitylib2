@@ -229,7 +229,7 @@ private theorem rawOverwrite_eq_self_of_eq_none {P : TreeSchedule}
 
 private def nodeOverwriteSubGenProg (a : NodeOverwriteSubArgs) : Memory.Prog Unit :=
   if a.level < a.env.ls.depth then do
-    let ie ← buildNodeInnerEnvGenProg ((a.env.ip, a.level), a.node)
+    let ie ← buildNodeInnerEnvGenProg (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node)
     innerOverwriteGenProg (ie, (a.key, (a.quot, a.val)))
   else do
     stageLeafHdrGenProg (a.env.ls, a.node)
@@ -243,10 +243,10 @@ private structure NodeOverwriteSubPre (w : ℕ) (a : NodeOverwriteSubArgs)
   level_ge : 2 ≤ a.level
   level_le : a.level ≤ a.env.ls.depth
   inner_pre : a.level < a.env.ls.depth →
-    BuildNodeInnerEnvPre w ((a.env.ip, a.level), a.node) s ∧
+    BuildNodeInnerEnvPre w (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node) s ∧
     InnerQueryPre w
       ((Memory.spec 0).clientResult s
-        (buildNodeInnerEnvGenProg ((a.env.ip, a.level), a.node)), a.key) s
+        (buildNodeInnerEnvGenProg (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node)), a.key) s
   leaf_pre : ¬ a.level < a.env.ls.depth →
     let slotsOff := leafSlotsBitOff a.env.ls a.env.sp.memBits a.node
     let s₁ := (Memory.spec 0).clientState s (stageLeafHdrGenProg (a.env.ls, a.node))
@@ -267,7 +267,7 @@ private theorem realizes_nodeOverwriteSubGen :
   all_goals
     first
     | (obtain ⟨hbi, hiq⟩ := h.inner_pre ‹_›
-       try rw [(buildNodeInnerEnv_state_and_cost d.env.ip d.level d.node s).1]
+       try rw [(buildNodeInnerEnv_state_and_cost _ _ _ _ _).1]
        first | exact hbi | exact hiq)
     | (obtain ⟨hst, hfit_sl, hfit_off, hmo, hcl⟩ := h.leaf_pre ‹_›
        dsimp only [leafSlotsBitOff] at hfit_off hmo hcl
@@ -300,13 +300,14 @@ private theorem nodeOverwriteSub_inner_spec
   have hrdy := canonical_seedEvalReady h hU hV.le hfr hrep.clmulRep
   obtain ⟨⟨_, _, hnq_in, _⟩, _⟩ := nodeQuerySub_spec hU hV hfr hwf hrep h2 hlt.le u k
   obtain ⟨_, hbi_st, hbi_vh, hbi_mc, hbi_res, hmbd, hpbd⟩ :=
-    buildNodeInnerEnv_canonical_spec hU hV.le hfr hrep h2 hlt u
+    buildNodeInnerEnv_canonical_spec hU hfr hrep h2 hlt u
   obtain ⟨hwth_fbo, hfbo_tb⟩ := canonical_workTmpHdr_bounds h
   set ie := nodeInnerTableEnv h w tl.mm.streamBase ℓ u.val
   have hk_in : k ∈ (st.inner ℓ h2 hlt u).table.tableMeta.dom :=
     st.nodeDom_inner (Nat.one_le_of_lt h2) h2 hlt hlt.le u ▸ hk
   have hmbd_tb : ie.metaBitOff < layoutTotalBits h := by omega
-  have hbi_ft : Memory.FramedTriple w s (buildNodeInnerEnvGenProg ((innerParamsOf tl, ℓ), u.val))
+  have hbi_ft : Memory.FramedTriple w s
+      (buildNodeInnerEnvGenProg (((innerParamsOf tl, sub3ParamsOf tl), ℓ), u.val))
       48 ∅ fun ie' t => ie' = ie ∧ t = s :=
     framedTriple_iff_realization.mpr
       ⟨hbi_vh, hbi_mc.le, hbi_st.symm ▸ Memory.Modifies.refl ∅ s, ⟨hbi_res, hbi_st⟩⟩
@@ -319,8 +320,9 @@ private theorem nodeOverwriteSub_inner_spec
   refine hio_ft.weaken subset_rfl fun _ _ ⟨⟨hfr', hir', hframe⟩, hwf'⟩ hmod => ?_
   let nd' := { (st.inner ℓ h2 hlt u) with
     table := (st.inner ℓ h2 hlt u).table.overwrite k (q, v) hk_in }
-  obtain ⟨hrep', hpot'⟩ := treeMemRep_of_innerPayload_write hU hrep
-    (clmul_of_stream_modifies hU hfr hrep.clmulRep hmod) h2 hlt u nd' rfl rfl hir' hframe
+  obtain ⟨hrep', hpot'⟩ := treeMemRep_of_inner_write hU hrep
+    (clmul_of_stream_modifies hU hfr hrep.clmulRep hmod) h2 hlt u nd' rfl rfl hir'
+    (fun o wd _ => hframe o wd)
   exact ⟨rfl, hfr', hwf',
     (st.overwriteAtNode_inner_of_mem scheme h2 hlt u k (q, v) hk_in).symm ▸ hrep', hpot'⟩
 

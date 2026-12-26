@@ -575,16 +575,11 @@ private theorem innerMeta_slack_le {U V n R p_min q_min p_max q_max : ℕ}
   set S := ∑ ℓ ∈ Finset.Ico 2 P.depth, P.numNodes ℓ *
     (succinctTableMetaBits (P.idBits ℓ) (P.tableCap ℓ) +
       P.tableCap ℓ * Nat.clog 2 (2 * (P.nFloor ℓ + 1)))
-  have hsum1 : (∑ j ∈ Finset.range P.depth, levelInnerMetaSliceBits P j) ≤ 5 * S := by
-    have hsub_eq : ∑ j ∈ Finset.range P.depth, levelInnerMetaSliceBits P j =
-        ∑ j ∈ Finset.Ico 2 P.depth, levelInnerMetaSliceBits P j :=
-      (Finset.sum_subset (fun x hx => Finset.mem_range.mpr (Finset.mem_Ico.mp hx).2)
-        fun x _ hx => ite_eq_right fun h => hx (Finset.mem_Ico.mpr h)).symm
-    rw [hsub_eq, Finset.mul_sum]
+  have hsum_all : (∑ ℓ ∈ Finset.Ico 2 P.depth, P.numNodes ℓ * nodeInnerMetaBits P ℓ) ≤ 5 * S := by
+    rw [Finset.mul_sum]
     refine Finset.sum_le_sum fun ℓ hℓ => ?_
-    obtain ⟨h2, hlt⟩ := Finset.mem_Ico.mp hℓ
-    dsimp only [levelInnerMetaSliceBits, nodeInnerMetaBits]
-    rw [ite_eq_left ⟨h2, hlt⟩]
+    have hlt := (Finset.mem_Ico.mp hℓ).2
+    dsimp only [nodeInnerMetaBits]
     have hnf8 : 8 ≤ P.nFloor ℓ :=
       (by decide : 8 ≤ 256 ^ 9).trans (nFloor_ge_pow_256 h hlt.le)
     have hcl_ge4 : 4 ≤ Nat.clog 2 (2 * (P.nFloor ℓ + 1)) :=
@@ -601,17 +596,20 @@ private theorem innerMeta_slack_le {U V n R p_min q_min p_max q_max : ℕ}
       ((Nat.mul_le_mul_left (P.tableCap ℓ) hid5).trans_eq (by ring)).trans
         (Nat.mul_le_mul_left 5 (Nat.le_add_left _ _))
     exact (Nat.mul_le_mul_left _ h5_le).trans_eq (by ring)
+  have hsum1 : (∑ j ∈ Finset.range P.depth, levelInnerMetaSliceBits P j) ≤
+      ∑ ℓ ∈ Finset.Ico 2 P.depth, P.numNodes ℓ * nodeInnerMetaBits P ℓ := by
+    rw [← Finset.sum_subset (s₁ := Finset.Ico 2 P.depth) (f := levelInnerMetaSliceBits P)
+      (fun x hx => Finset.mem_range.mpr (Finset.mem_Ico.mp hx).2)
+      (fun x _ hx => ite_eq_right fun ⟨he, hlt⟩ => hx (Finset.mem_Ico.mpr ⟨by omega, hlt⟩))]
+    refine Finset.sum_le_sum fun ℓ _ => ?_
+    dsimp only [levelInnerMetaSliceBits]
+    split_ifs <;> omega
   have hsub3_m : (if 3 ≤ P.depth then
       ∑ j ∈ Finset.Ico 3 P.depth, P.numNodes j * nodeInnerMetaBits P j else 0) ≤
-      ∑ j ∈ Finset.range P.depth, levelInnerMetaSliceBits P j := by
-    split_ifs with h3
-    · refine le_trans ?_ (Finset.sum_le_sum_of_subset (f := levelInnerMetaSliceBits P)
-        (s := Finset.Ico 3 P.depth) (t := Finset.range P.depth)
-        fun x hx => Finset.mem_range.mpr (Finset.mem_Ico.mp hx).2)
-      refine Finset.sum_le_sum fun j hj => ?_
-      obtain ⟨hj3, hlt⟩ := Finset.mem_Ico.mp hj
-      dsimp only [levelInnerMetaSliceBits]
-      rw [ite_eq_left ⟨by omega, hlt⟩]
+      ∑ ℓ ∈ Finset.Ico 2 P.depth, P.numNodes ℓ * nodeInnerMetaBits P ℓ := by
+    split_ifs
+    · exact Finset.sum_le_sum_of_subset fun x hx =>
+        Finset.mem_Ico.mpr ⟨Nat.le_of_succ_le (Finset.mem_Ico.mp hx).1, (Finset.mem_Ico.mp hx).2⟩
     · exact Nat.zero_le _
   have hnl2 : S * r ≤ 72000 * n :=
     (Nat.mul_le_mul_right r (Nat.le_add_right _ _)).trans (nonLeaf_tables_slack_le h)

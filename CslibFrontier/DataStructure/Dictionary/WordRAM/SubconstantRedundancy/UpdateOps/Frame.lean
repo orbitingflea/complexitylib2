@@ -38,10 +38,10 @@ bound); the three theorems that allow `P.depth = 2` retain a direct `Ops.Frame` 
 * `UpdateOps.commitLeaf_canonical_spec`: `CommitLeafHdrPre` and cost-`12` `Memory.FramedTriple`
   specification committing a staged `LeafMinimapRep` at `workTmpHdrOff` into `TreeMemRep` for
   `st.updateLeaf u ln'`.
-* `UpdateOps.treeMemRep_of_root_write`, `UpdateOps.treeMemRep_of_innerPayload_write`,
-  `UpdateOps.treeMemRep_of_wait_write`: `TreeMemRep` (and, for inner-payload and waiting-list
+* `UpdateOps.treeMemRep_of_root_write`, `UpdateOps.treeMemRep_of_inner_write`,
+  `UpdateOps.treeMemRep_of_wait_write`: `TreeMemRep` (and, for inner-node and waiting-list
   writes, `rootForestPot`) preservation across single-node writes confined to the root forest, one
-  inner payload slice, or one waiting-list slice.
+  inner node's metadata and payload slices, or one waiting-list slice.
 * `UpdateOps.level_slot_disj`: ordered disjointness of a sub-interval inside slot `(j, v)` from
   slot `(ℓ, u)` across separated levels or distinct indices within a level.
 * `UpdateOps.forest_ico_subset_stream`, `UpdateOps.clmul_of_stream_modifies`: inclusion of the
@@ -547,25 +547,9 @@ theorem treeMemRep_of_root_write
       (leavesRep_congr_all hrep0 (fun _ => rfl) (fun o wd _ hb => hpre o wd hb)
         fun o wd ha _ => hframe o wd (Or.inr (r.pay_sl.trans ha)))
 
-private theorem innerTableMeta_eq_of_rep {e : InnerTableEnv}
-    {tm₁ tm₂ : StorageTableMeta e.idBits e.cap} {mem : ℕ → ℕ}
-    (h₁ : InnerTableMetaRep e tm₁ mem) (h₂ : InnerTableMetaRep e tm₂ mem) : tm₁ = tm₂ := by
-  rcases tm₁ with ⟨s₁, _⟩
-  rcases tm₂ with ⟨s₂, _⟩
-  congr 1
-  funext i
-  have hl := (h₁.lane_eq i).symm.trans (h₂.lane_eq i)
-  cases hs1 : s₁ i <;> cases hs2 : s₂ i <;> simp only [hs1, hs2, Option.elim] at hl
-  · rfl
-  · omega
-  · omega
-  · exact congrArg some (Fin.ext (Nat.succ.inj hl))
-
-/-- Preserve `TreeMemRep` and `rootForestPot` across a payload-only mutation of inner node `(ℓ, u)`
-(`2 ≤ ℓ < depth`) when `nd'` keeps `seed` and `wait`, and `ClmulTabRep` holds on `mem'`.
-Preservation of `nd'.table.tableMeta` follows from `hinner_self` and `hframe` on the disjoint
-metadata slice. -/
-theorem treeMemRep_of_innerPayload_write
+/-- Preserve `TreeMemRep` and `rootForestPot` across a metadata-and-payload mutation of inner node
+`(ℓ, u)` (`2 ≤ ℓ < depth`) when `nd'` keeps `seed` and `wait`, and `ClmulTabRep` holds on `mem'`. -/
+theorem treeMemRep_of_inner_write
     {U V n R p_min q_min p_max q_max w base padCard ℓ : ℕ}
     {h : ValidRegime U V n R p_min q_min p_max q_max}
     {scheme : DynamicMatching.Scheme
@@ -585,42 +569,39 @@ theorem treeMemRep_of_innerPayload_write
       (nodeInnerTableEnv h w (canonicalTreeLayout h w base).mm.streamBase ℓ u.val)
       ((canonicalSchedule h).quotUniv ℓ) (canonicalSchedule h).valBound nd'.table mem')
     (hframe : ∀ off width,
-      (off + width ≤
-          (nodeInnerTableEnv h w
-            (canonicalTreeLayout h w base).mm.streamBase ℓ u.val).payloadBitOff ∨
-        (nodeInnerTableEnv h w
-            (canonicalTreeLayout h w base).mm.streamBase ℓ u.val).payloadBitOff +
-          innerPayloadBits
-            (nodeInnerTableEnv h w
-              (canonicalTreeLayout h w base).mm.streamBase ℓ u.val) ≤ off) →
+      let ie := nodeInnerTableEnv h w (canonicalTreeLayout h w base).mm.streamBase ℓ u.val
+      (off + width ≤ ie.metaBitOff ∨ ie.metaBitOff + innerMetaBits ie ≤ off) →
+      (off + width ≤ ie.payloadBitOff ∨ ie.payloadBitOff + innerPayloadBits ie ≤ off) →
       readBitsAt (canonicalTreeLayout h w base).mm.streamBase off width w mem' =
         readBitsAt (canonicalTreeLayout h w base).mm.streamBase off width w mem₀) :
     TreeMemRep h w base scheme (st.updateInner ℓ h2 hlt u nd') padCard mem' ∧
     rootForestPot (canonicalTreeLayout h w base).fe mem' =
       rootForestPot (canonicalTreeLayout h w base).fe mem₀ := by
+  obtain ⟨hmoff, hmlen⟩ := nodeSpan_inner_nodeMeta_eq h .seeds w
+    (canonicalTreeLayout h w base).mm.streamBase hlt u.val
   have hvp : coreStreamCut h CoreRegion.valStore.toFin.val +
       (canonicalSchedule h).rootValPoolCap * Nat.clog 2 (canonicalSchedule h).valBound =
       payloadBaseOffOf h := rootPoolVal_add_eq h
   obtain ⟨hmt, hqw, hvw, hq, hv⟩ :=
     (innerTableRep_core_iff h h2 hlt u le_rfl nd'.table mem').mp hinner_self
-  refine treeMemRep_of_node_slots hU hrep0 hclmul h2 hlt.le u (· = .payload)
-    (fun o _ hd => hframe o 1 <| by
-      have dp := hd .payload rfl
+  refine treeMemRep_of_node_slots hU hrep0 hclmul h2 hlt.le u
+    (fun f => f = .nodeMeta ∨ f = .payload)
+    (fun o _ hd => by
+      have dm := hd .nodeMeta (Or.inl rfl)
+      simp only [hmoff, hmlen] at dm
+      refine hframe o 1 dm ?_
+      have dp := hd .payload (Or.inr rfl)
       simp only [nodeSpanWith, ite_eq_left hlt, nodeInnerTableEnv, innerPayloadBits,
         innerSlotBits] at dp ⊢
       omega)
     rfl rfl rfl (fun _ h2j hltj v hne => st.inner_updateInner_of_ne h2 hlt u nd' h2j hltj v hne)
     (fun _ _ => rfl) (fun _ h0 hk => ?_) (fun he => (Nat.ne_of_lt hlt he).elim)
     (fun _ => by omega)
-  have hm0 := h0.metaRep
-  simp only [← hk .nodeMeta (by decide)] at hm0
-  have htm : nd'.table.tableMeta = (st.inner ℓ h2 hlt u).table.tableMeta :=
-    innerTableMeta_eq_of_rep hmt hm0
   rw [st.inner_updateInner_self]
-  refine ⟨?_, hmt, hqw, hvw, hq, hv, ?_, ?_, ?_⟩ <;>
-    simp only [hseed_nd, htm, hwait_nd, hk .seed (by decide), hk .sub3Seed (by decide),
-      hk .sub3Meta (by decide), hk .wait (by decide)] <;>
-    first | exact h0.seed_eq | exact h0.sub3Seed_eq | exact h0.sub3MetaRep | exact h0.waitRep
+  refine ⟨?_, hmt, hqw, hvw, hq, hv, ?_, ?_⟩ <;>
+    simp only [hseed_nd, hwait_nd, hk .seed (by decide), hk .sub3Seed (by decide),
+      hk .wait (by decide)] <;>
+    first | exact h0.seed_eq | exact h0.sub3Seed_eq | exact h0.waitRep
 
 /-- Preserve `TreeMemRep` and `rootForestPot` across a waiting-list mutation at node `(ℓ, u)`
 (`2 ≤ ℓ ≤ depth`) when `st'` preserves `seeds`, `sentCount`, `roots`, inner `table`s, leaf
@@ -694,13 +675,12 @@ theorem treeMemRep_of_wait_write
           ((hwait_other P.depth P.two_le_depth le_rfl v hne).trans
             (st.nodeWait_depth P.two_le_depth le_rfl v)))) (hleaves_enc v))
     (fun hlt h0 hk => ?_) (fun heq _ h0 hk => ?_) fun hd2 => ?_
-  · refine ⟨?_, ?_, h0.quotBits_le_w, h0.valBits_le_w, ?_, ?_, ?_, ?_,
+  · refine ⟨?_, ?_, h0.quotBits_le_w, h0.valBits_le_w, ?_, ?_, ?_,
       (waitRep_core_iff h h2 hℓ u le_rfl _ mem').mp (st'.nodeWait_inner h2 hlt hℓ u ▸ hwait_self)⟩
       <;> simp only [hsd_in ℓ h2 hlt u, hinner_tbl ℓ h2 hlt u, hk .seed (by decide),
-        hk .nodeMeta (by decide), hk .payload (by decide), hk .sub3Seed (by decide),
-        hk .sub3Meta (by decide)]
+        hk .nodeMeta (by decide), hk .payload (by decide), hk .sub3Seed (by decide)]
       <;> (first | exact h0.seed_eq | exact h0.metaRep | exact h0.quot_eq | exact h0.val_eq
-                 | exact h0.sub3Seed_eq | exact h0.sub3MetaRep)
+                 | exact h0.sub3Seed_eq)
   · subst heq
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_,
       (waitRep_core_iff h h2 hℓ u le_rfl _ mem').mp (st'.nodeWait_depth h2 hℓ u ▸ hwait_self)⟩
@@ -735,7 +715,7 @@ theorem treeMemRep_of_wait_write
 `Ops.exists_validRegime_three_le_depth`) unconditionally instantiating
 `Ops.waitSlice_bounds_canonical` at level `2` and `Ops.canonical_leaf_stage_bounds` at leaf `0`,
 plus a stage-then-commit instantiation of `commitLeaf_canonical_spec` and identity-update
-instantiations of `treeMemRep_of_root_write`, `treeMemRep_of_innerPayload_write` (at level `2`),
+instantiations of `treeMemRep_of_root_write`, `treeMemRep_of_inner_write` (at level `2`),
 and `treeMemRep_of_wait_write` conditional on `TreeMemRep` (whose initialization is deferred under
 `#5349`). -/
 private example :
@@ -784,8 +764,8 @@ private example :
         (by
           rw [Function.update_eq_self u₁ (fun v => (st.roots v).table)]
           exact hrep.rootRep) (fun _ _ _ => rfl),
-      treeMemRep_of_innerPayload_write le_rfl hrep hrep.clmulRep le_rfl h3 u₂
-        (st.inner 2 le_rfl h3 u₂) rfl rfl (hrep.innerRep 2 le_rfl h3 u₂) (fun _ _ _ => rfl),
+      treeMemRep_of_inner_write le_rfl hrep hrep.clmulRep le_rfl h3 u₂
+        (st.inner 2 le_rfl h3 u₂) rfl rfl (hrep.innerRep 2 le_rfl h3 u₂) (fun _ _ _ _ => rfl),
       treeMemRep_of_wait_write le_rfl hrep hrep.clmulRep le_rfl P.two_le_depth u₂
         rfl rfl rfl (fun _ _ _ _ => rfl) (fun _ => rfl)
         (hrep.waitRep 2 le_rfl P.two_le_depth u₂) (fun _ _ _ _ _ => rfl) (fun _ _ _ => rfl),

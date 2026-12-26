@@ -7,12 +7,13 @@ Authors: Renfei Zhou
 module
 -- upstream: candidate
 
+public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.NodeQuery
 public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSample.ItemBuf
-public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.UpdateOps.Mirror
 public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.ValPerm.SlotDecode
 import CslibFrontier.Computability.WordRAM.Realization.ForRange
 import CslibFrontier.Computability.WordRAM.Realization.FramedLoop
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeHarvest.SlotDecode
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSample.LoopEnv
@@ -64,10 +65,11 @@ confining all writes to the pre-forest bitstream word slice
 * `SubtreeRebuild.CanonicalPreForestCtx`: bundled canonical pre-forest width, `Fits`,
   region-order, workspace-positivity, item-stride fit, `ItemBufValid`, and `numNodes` bounds under
   `U ≤ 2 ^ w`.
-* `SubtreeRebuild.mirrorSub3SeedGenProg`, `SubtreeRebuild.MirrorSub3SeedPre`,
-  `SubtreeRebuild.MirrorSub3SeedPost`: unified parameter-free `54`-op level-3 DFS seed mirror for
-  both inner and leaf nodes (`ℓ ≤ depth`, no-op for `ℓ < 3`, reusing `UpdateOps.MirrorSub3Args`),
-  its safety domain, and its postcondition.
+* `SubtreeRebuild.MirrorSub3Args`, `SubtreeRebuild.encMirrorSub3Args`,
+  `SubtreeRebuild.mirrorSub3SeedGenProg`, `SubtreeRebuild.MirrorSub3SeedPre`,
+  `SubtreeRebuild.MirrorSub3SeedPost`: `35`-word argument record `(env, level, node)`, faithful
+  encoding, unified parameter-free `54`-op level-3 DFS seed mirror for both inner and leaf nodes
+  (`ℓ ≤ depth`, no-op for `ℓ < 3`), its safety domain, and its postcondition.
 * `SubtreeRebuild.CanonicalSwarWidths`: bundled SWAR lane-width and count-width bounds for level
   `2 ≤ ℓ ≤ depth` of a `TreeSchedule`.
 * `SubtreeRebuild.ClearWaitRangeEnv`, `SubtreeRebuild.encClearWaitRangeEnv`,
@@ -136,7 +138,6 @@ open Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.InnerStorageWa
 open Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout
 open Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops
 open Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSample
-open Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.UpdateOps
 open Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.ValPerm
 
 /-! ## Section 1: Descriptor Projection and Subtree Range -/
@@ -837,6 +838,22 @@ theorem canonical_preForest_ctx {U V n R p_min q_min p_max q_max w : ℕ}
       ((workSubtreeItemsOffOf_add_mul_le_workBucketCntOffOf P le_rfl).trans hbc)).trans_lt hfbo_fit,
     fun hfr hcap => ⟨rfl, hfb_pos, hfb_w, rfl,
       (workSubtreeItemsOffOf_add_mul_le_workBucketCntOffOf P hcap).trans hbc, hfbo_fit, hfr⟩⟩
+
+/-- `35`-word argument record `(env, level, node)` for `mirrorSub3SeedGenProg`. -/
+structure MirrorSub3Args where
+  /-- Compact non-root node environment (`33` words). -/
+  env : NodeSubEnv
+  /-- Target tree level `ℓ` (`ℓ ≤ depth`). -/
+  level : ℕ
+  /-- Node index `u` at level `ℓ`. -/
+  node : ℕ
+  deriving DecidableEq
+
+/-- Faithful `35`-word register encoding of `MirrorSub3Args`. -/
+word_enc_structure encMirrorSub3Args : MirrorSub3Args where
+  env : encNodeSubEnv, level : wordWords, node : wordWords
+
+instance : WordEncoding MirrorSub3Args := ⟨35, encMirrorSub3Args⟩
 
 /-- Copy node `(a.level, a.node)`'s `nodeHashSeedBits`-bit hash seed from its primary
 `seedBaseOff` slot into its mirrored slot at the start of its `sub3` node entry when

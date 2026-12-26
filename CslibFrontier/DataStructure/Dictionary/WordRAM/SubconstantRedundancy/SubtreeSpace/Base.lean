@@ -24,9 +24,9 @@ store-level framing across single-node and level-1 root-forest writes. Equivalen
 `Layout.TreeMemRep` and component-wise transfers live in `SubtreeSpace`.
 
 Each node at level `2 ≤ ℓ ≤ P.depth` is indexed by `NodeSlot`, separating its primary (or
-alternate) hash seed, authoritative node metadata (`innerMeta` for `ℓ < P.depth`, the leaf subset
-index in `sub3` when `3 ≤ P.depth` or `leafSub2` when `P.depth < 3`), mirrored level-3 DFS slices
-(`sub3Seed` for `3 ≤ ℓ ≤ P.depth`, `sub3Meta` for `3 ≤ ℓ < P.depth`), waiting list, leaf spillover
+alternate) hash seed, authoritative node metadata (`sub3` for `3 ≤ ℓ ≤ P.depth`, `innerMeta` for
+`ℓ = 2 < P.depth`, or `leafSub2` for `ℓ = P.depth = 2`), mirrored level-3 DFS hash seed (`sub3Seed`
+for `3 ≤ ℓ ≤ P.depth`), waiting list, leaf spillover
 header, and payload. Every layout is parameterized by `seedPort ∈ {.seeds, .altSeeds}` so primary
 and alternate seed banks share one disjointness proof.
 
@@ -51,9 +51,10 @@ and alternate seed banks share one disjointness proof.
 
 * `rootPoolVal_add_eq`, `rootOff_shift`: `payloadBaseOffOf` endpoint of `rootPoolValSpan` and
   translation of canonical root-forest section offsets from `forestBitOff = 0`.
-* `nodeSpanWith_fit`, `rootSpanWith_fit`, `nodeSpan_leaf_nodeMeta_eq`, `offSpine_disj_subtree`:
-  region containment for every node and level-1 root slot, canonical `leafSubBitOff` alignment of a
-  leaf's `nodeMeta` slot, and disjointness of `offSpineLayoutWith` from any footprint lifted along
+* `nodeSpanWith_fit`, `rootSpanWith_fit`, `nodeSpan_inner_nodeMeta_eq`,
+  `nodeSpan_leaf_nodeMeta_eq`, `offSpine_disj_subtree`: region containment for every node and
+  level-1 root slot, canonical `metaBitOff` and `leafSubBitOff` alignment of inner and leaf
+  `nodeMeta` slots, and disjointness of `offSpineLayoutWith` from any footprint lifted along
   `subtreeLayoutWith`.
 * `SubtreeRep.congr_state`, `SubtreeRep.iff_forall_inSubtree`: subtree-local `TreeState` congruence
   and flat `InSubtree` characterization of `SubtreeRep`.
@@ -105,9 +106,6 @@ inductive NodeSlot where
   | nodeMeta
   /-- Mirrored hash seed inside `CoreRegion.sub3` for `3 ≤ ℓ ≤ depth` (empty for `ℓ < 3`). -/
   | sub3Seed
-  /-- Mirrored inner SWAR metadata inside `CoreRegion.sub3` for `3 ≤ ℓ < depth` (empty otherwise).
-  -/
-  | sub3Meta
   /-- Per-node waiting-list slice in `CoreRegion.wait`. -/
   | wait
   /-- Leaf spillover-vector header in `CoreRegion.leafSpill` (empty for `ℓ < depth`). -/
@@ -209,19 +207,16 @@ on `seedPort`. -/
   | .seed => ⟨seedPort, (∑ j ∈ Finset.range ℓ, levelSeedSliceBits P j) +
       u * P.nodeHashSeedBits ℓ, P.nodeHashSeedBits ℓ⟩
   | .nodeMeta =>
-    if ℓ < P.depth then
+    if 3 ≤ ℓ then
+      ⟨.sub3, s3Off + P.nodeHashSeedBits ℓ,
+        if ℓ < P.depth then nodeInnerMetaBits P ℓ else leafSubBitsOf P⟩
+    else if ℓ < P.depth then
       ⟨.innerMeta, (∑ j ∈ Finset.range ℓ, levelInnerMetaSliceBits P j) +
         u * nodeInnerMetaBits P ℓ, nodeInnerMetaBits P ℓ⟩
-    else if 3 ≤ P.depth then
-      ⟨.sub3, s3Off + P.nodeHashSeedBits ℓ, leafSubBitsOf P⟩
     else
       ⟨.leafSub2, u * leafSubBitsOf P, leafSubBitsOf P⟩
   | .sub3Seed =>
     if 3 ≤ ℓ then ⟨.sub3, s3Off, P.nodeHashSeedBits ℓ⟩ else ⟨.sub3, 0, 0⟩
-  | .sub3Meta =>
-    if 3 ≤ ℓ ∧ ℓ < P.depth then
-      ⟨.sub3, s3Off + P.nodeHashSeedBits ℓ, nodeInnerMetaBits P ℓ⟩
-    else ⟨.sub3, 0, 0⟩
   | .wait => ⟨.wait, (∑ j ∈ Finset.range ℓ, levelWaitSliceBits P j) +
       u * nodeWaitSliceBits P ℓ, nodeWaitSliceBits P ℓ⟩
   | .spillHdr =>
@@ -339,7 +334,7 @@ private theorem sub3RelNodeOff_sep (P : TreeSchedule) {ℓ₁ ℓ₂ u₁ u₂ :
 
 private theorem sub3_slot_spec (h : ValidRegime U V n R p_min q_min p_max q_max)
     {sp : CoreRegion} (hsp : sp = .seeds ∨ sp = .altSeeds)
-    {ℓ u : ℕ} (hℓ : ℓ ≤ (canonicalSchedule h).depth) {f : NodeSlot}
+    {ℓ u : ℕ} {f : NodeSlot}
     (hp : (nodeSpanWith h sp ℓ u f).port = .sub3) :
     let P := canonicalSchedule h
     let p := nodeSpanWith h sp ℓ u f
@@ -347,28 +342,21 @@ private theorem sub3_slot_spec (h : ValidRegime U V n R p_min q_min p_max q_max)
     (p.off = 0 ∧ p.len = 0) ∨
       (3 ≤ ℓ ∧
         ((f = .sub3Seed ∧ p.off = o ∧ p.len = P.nodeHashSeedBits ℓ) ∨
-          (((f = .sub3Meta ∧ ℓ < P.depth) ∨ (f = .nodeMeta ∧ ℓ = P.depth)) ∧
+          (f = .nodeMeta ∧
             p.off = o + P.nodeHashSeedBits ℓ ∧
             p.off + p.len = o + sub3NodeBits P (leafSubBitsOf P) ℓ))) := by
   intro P p o
   cases f <;> dsimp only [p, nodeSpanWith, o, sub3RelNodeOff, P] at hp ⊢
   · rcases hsp with rfl | rfl <;> cases hp
-  · by_cases hlt : ℓ < (canonicalSchedule h).depth
-    · rw [ite_eq_left hlt] at hp
-      cases hp
-    · by_cases h3 : 3 ≤ (canonicalSchedule h).depth
-      · rw [ite_eq_right hlt, ite_eq_left h3]
-        dsimp only
-        refine Or.inr ⟨by omega, Or.inr ⟨Or.inr ⟨rfl, by omega⟩, rfl, ?_⟩⟩
-        rw [sub3NodeBits, ite_eq_right hlt, Nat.add_assoc]
-      · rw [ite_eq_right hlt, ite_eq_right h3] at hp
-        cases hp
+  · by_cases h3 : 3 ≤ ℓ
+    · rw [ite_eq_left h3]
+      refine Or.inr ⟨h3, Or.inr ⟨rfl, rfl, ?_⟩⟩
+      dsimp only [sub3NodeBits, nodeInnerMetaBits]
+      exact Nat.add_assoc _ _ _
+    · rw [ite_eq_right h3] at hp
+      split_ifs at hp
   · split_ifs with h3
     · exact Or.inr ⟨h3, Or.inl ⟨rfl, rfl, rfl⟩⟩
-    · exact Or.inl ⟨rfl, rfl⟩
-  · split_ifs with hc
-    · refine Or.inr ⟨hc.1, Or.inr ⟨Or.inl ⟨rfl, hc.2⟩, rfl, ?_⟩⟩
-      rw [sub3NodeBits, ite_eq_left hc.2, nodeInnerMetaBits, Nat.add_assoc]
     · exact Or.inl ⟨rfl, rfl⟩
   · cases hp
   · split_ifs at hp
@@ -438,16 +426,16 @@ private theorem nodeSpanWith_disjoint (h : ValidRegime U V n R p_min q_min p_max
   rcases Nat.eq_zero_or_pos (nodeSpanWith h sp ℓ₂ u₂ f₂).len with hz | hl₂
   · exact ico_disj_of_sep (Or.inr (Or.inl hz))
   by_cases hs3 : (nodeSpanWith h sp ℓ₁ u₁ f₁).port = .sub3
-  · obtain ⟨h3₁, hc₁⟩ := (sub3_slot_spec h hsp hd₁ hs3).resolve_left fun ⟨_, hz⟩ => by omega
+  · obtain ⟨h3₁, hc₁⟩ := (sub3_slot_spec h hsp hs3).resolve_left fun ⟨_, hz⟩ => by omega
     obtain ⟨h3₂, hc₂⟩ :=
-      (sub3_slot_spec h hsp hd₂ (hp.symm.trans hs3)).resolve_left fun ⟨_, hz⟩ => by omega
+      (sub3_slot_spec h hsp (hp.symm.trans hs3)).resolve_left fun ⟨_, hz⟩ => by omega
     have hns₁ : P.nodeHashSeedBits ℓ₁ ≤ sub3NodeBits P (leafSubBitsOf P) ℓ₁ := Nat.le_add_right _ _
     have hns₂ : P.nodeHashSeedBits ℓ₂ ≤ sub3NodeBits P (leafSubBitsOf P) ℓ₂ := Nat.le_add_right _ _
     refine ico_disj_of_sep ?_
     by_cases hlu : ℓ₁ = ℓ₂ ∧ u₁ = u₂
     · obtain ⟨rfl, rfl⟩ := hlu
-      rcases hc₁ with ⟨rfl, ho₁, hln₁⟩ | ⟨⟨rfl, _⟩ | ⟨rfl, _⟩, ho₁, hln₁⟩ <;>
-        rcases hc₂ with ⟨rfl, ho₂, hln₂⟩ | ⟨⟨rfl, _⟩ | ⟨rfl, _⟩, ho₂, hln₂⟩ <;>
+      rcases hc₁ with ⟨rfl, ho₁, hln₁⟩ | ⟨rfl, ho₁, hln₁⟩ <;>
+        rcases hc₂ with ⟨rfl, ho₂, hln₂⟩ | ⟨rfl, ho₂, hln₂⟩ <;>
         first | exact (hne rfl).elim | omega
     · have hsep := sub3RelNodeOff_sep P (u₁ := u₁) (u₂ := u₂) h3₁ hd₁ h3₂ hd₂ (by omega)
       dsimp only [P, sub3RelNodeOff] at hns₁ hns₂ hsep hc₁ hc₂
@@ -464,17 +452,16 @@ private theorem nodeSpanWith_disjoint (h : ValidRegime U V n R p_min q_min p_max
     | seed => exact seed_slot_disj P hd₁ hd₂ hu₁ hu₂ hlu
     | nodeMeta =>
       dsimp only [BitSpan.bits, nodeSpanWith] at hp hs3 ⊢
-      by_cases hlt₁ : ℓ₁ < (canonicalSchedule h).depth <;>
-        by_cases hlt₂ : ℓ₂ < (canonicalSchedule h).depth <;>
-        simp only [hlt₁, hlt₂, ↓reduceIte] at hp hs3 ⊢
-      · exact cum_slot_disj (levelInnerMetaSliceBits P) hu₁ hu₂
-          (ite_eq_left ⟨h2₁, hlt₁⟩) (ite_eq_left ⟨h2₂, hlt₂⟩) (fun he => he ▸ rfl) hlu
-      · split_ifs at hp
-      · split_ifs at hp
-      · by_cases h3 : 3 ≤ (canonicalSchedule h).depth <;> simp only [h3, ↓reduceIte] at hs3 ⊢
-        · exact (hs3 trivial).elim
-        · simpa only [Nat.zero_add] using stride_disj (b := 0) (u₁ := u₁) (u₂ := u₂) (by omega)
-    | sub3Seed | sub3Meta =>
+      by_cases h3₁ : 3 ≤ ℓ₁
+      · exact (hs3 (by rw [ite_eq_left h3₁])).elim
+      by_cases h3₂ : 3 ≤ ℓ₂
+      · exact (hs3 (hp.trans (by rw [ite_eq_left h3₂]))).elim
+      rw [ite_eq_right h3₁, ite_eq_right h3₂]
+      obtain ⟨rfl, rfl⟩ : ℓ₁ = 2 ∧ ℓ₂ = 2 := ⟨by omega, by omega⟩
+      by_cases hlt : 2 < (canonicalSchedule h).depth <;> simp only [hlt, ↓reduceIte]
+      · exact stride_disj (by omega)
+      · simpa only [Nat.zero_add] using stride_disj (b := 0) (u₁ := u₁) (u₂ := u₂) (by omega)
+    | sub3Seed =>
       dsimp only [nodeSpanWith] at hs3
       split_ifs at hs3 <;> exact (hs3 rfl).elim
     | wait =>
@@ -643,17 +630,13 @@ private theorem sub3_slot_fit (h : ValidRegime U V n R p_min q_min p_max q_max)
       coreStreamCut h ((nodeSpanWith h sp ℓ u f).port.toFin.val + 1) := by
   let P := canonicalSchedule h
   rw [hs3]
-  rcases sub3_slot_spec h hsp hℓ hs3 with ⟨ho, hl⟩ | ⟨h3, hc⟩
+  rcases sub3_slot_spec h hsp hs3 with ⟨ho, hl⟩ | ⟨h3, hc⟩
   · rw [ho, hl, Nat.add_zero, Nat.add_zero]
     exact coreStreamCut_mono h (Nat.le_succ CoreRegion.sub3.toFin.val)
-  · have hdiv : u / 2 ^ cumBranchFrom P 3 ℓ < P.numNodes 3 := Nat.div_lt_of_lt_mul
-      (lt_of_lt_of_eq hu ((numNodes_eq_mul_two_pow_cumBranchFrom P h3).trans (Nat.mul_comm _ _)))
-    have hrel := sub3RelOff_add_node_le_total P (leafSubBitsOf P) h3 hℓ
-      (Nat.mod_lt u (Nat.two_pow_pos _))
-    have hsl := sub3_slice_end_le P (h3.trans hℓ) ⟨_, hdiv⟩
+  · obtain ⟨-, -, hhi⟩ := sub3_node_bounds P h3 hℓ ⟨u, hu⟩
     have hns : P.nodeHashSeedBits ℓ ≤ sub3NodeBits P (leafSubBitsOf P) ℓ := Nat.le_add_right _ _
     change sub3BaseOffOf P + _ + _ ≤ leafSub2BaseOffOf P
-    dsimp only [P, sub3RelNodeOff] at hrel hsl hns hc ⊢
+    dsimp only [P, sub3RelNodeOff, sub3NodeOff] at hhi hns hc ⊢
     rcases hc with ⟨_, ho, hl⟩ | ⟨_, ho, hl⟩ <;> omega
 
 /-- Every canonical `nodeSpanWith` slot for `2 ≤ ℓ ≤ depth` and `u < numNodes ℓ` fits inside its
@@ -673,19 +656,22 @@ theorem nodeSpanWith_fit (h : ValidRegime U V n R p_min q_min p_max q_max)
     | seed => exact seed_span_fit h hsp hℓ hu
     | nodeMeta =>
       dsimp only [p, nodeSpanWith] at hs3 ⊢
-      split_ifs at hs3 ⊢ with hlt h3
-      · have hm := (innerMeta_bounds h 0 0 h2 hlt ⟨u, hu⟩).2
+      by_cases h3 : 3 ≤ ℓ
+      · exact (hs3 (by rw [ite_eq_left h3])).elim
+      rw [ite_eq_right h3]
+      split_ifs with hlt
+      · have hm := level_slot_end_le (b := metaRegionOffOf P) (levelInnerMetaSliceBits P)
+          hlt hu (ite_eq_left ⟨by omega, hlt⟩)
         change metaRegionOffOf P + _ + _ ≤ sub3BaseOffOf P
-        dsimp only [P, nodeInnerTableEnv, metaBaseOffOf, innerMetaBits, nodeInnerMetaBits] at hm ⊢
+        dsimp only [P, sub3BaseOffOf] at hm ⊢
         omega
-      · exact (hs3 rfl).elim
       · obtain rfl : ℓ = (canonicalSchedule h).depth := by omega
         have hm := StrideOmega.mul_add_le_of_lt (s := leafSubBitsOf P) hu
         change leafSub2BaseOffOf P + _ + _ ≤ leafSpillHdrBaseOffOf P
         dsimp only [P, leafSpillHdrBaseOffOf, leafSub2BitsOf] at hm ⊢
         rw [ite_eq_left (Nat.lt_of_not_ge h3)]
         omega
-    | sub3Seed | sub3Meta =>
+    | sub3Seed =>
       dsimp only [p, nodeSpanWith] at hs3
       split_ifs at hs3 <;> exact (hs3 rfl).elim
     | wait =>
@@ -718,6 +704,30 @@ theorem nodeSpanWith_fit (h : ValidRegime U V n R p_min q_min p_max q_max)
         dsimp only [P, layoutTotalBits, leafSlotsBaseOffOf] at hm hvp ⊢
         omega
 
+/-- At an inner node `(ℓ, u)` (`ℓ < depth`), the global bitstream offset and length of
+`nodeSpanWith ... .nodeMeta` match `nodeInnerTableEnv`'s `metaBitOff` and `nodeInnerMetaBits`
+across both `ℓ < 3` and `3 ≤ ℓ`. -/
+theorem nodeSpan_inner_nodeMeta_eq (h : ValidRegime U V n R p_min q_min p_max q_max)
+    (seedPort : CoreRegion) (w streamBase : ℕ) {ℓ : ℕ}
+    (hlt : ℓ < (canonicalSchedule h).depth) (u : ℕ) :
+    let P := canonicalSchedule h
+    let p := nodeSpanWith h seedPort ℓ u .nodeMeta
+    coreStreamCut h p.port.toFin.val + p.off =
+        (nodeInnerTableEnv h w streamBase ℓ u).metaBitOff ∧
+      p.len = nodeInnerMetaBits P ℓ := by
+  dsimp only [nodeSpanWith, nodeInnerTableEnv]
+  by_cases h3 : 3 ≤ ℓ
+  · rw [ite_eq_left h3, ite_eq_left hlt, ite_eq_right (Nat.not_lt.mpr h3)]
+    refine ⟨?_, rfl⟩
+    change sub3BaseOffOf (canonicalSchedule h) + _ = _
+    dsimp only [sub3NodeOff]
+    omega
+  · rw [ite_eq_right h3, ite_eq_left hlt, ite_eq_left (Nat.lt_of_not_ge h3)]
+    refine ⟨?_, rfl⟩
+    change metaRegionOffOf (canonicalSchedule h) + _ = _
+    dsimp only [metaBaseOffOf]
+    omega
+
 /-- At a leaf `u`, the global bitstream offset and length of `nodeSpanWith ... .nodeMeta` match
 `leafSubBitOff` and `leafSubBitsOf` across both `depth < 3` and `3 ≤ depth`. -/
 theorem nodeSpan_leaf_nodeMeta_eq (h : ValidRegime U V n R p_min q_min p_max q_max)
@@ -729,16 +739,15 @@ theorem nodeSpan_leaf_nodeMeta_eq (h : ValidRegime U V n R p_min q_min p_max q_m
         leafSubBitOff (canonicalTreeLayout h w base).leafStageEnv u.val ∧
       p.len = leafSubBitsOf P := by
   intro P p
-  dsimp only [p, nodeSpanWith]
-  rw [ite_eq_right (Nat.lt_irrefl _)]
-  by_cases h3 : 3 ≤ P.depth
+  dsimp only [p, nodeSpanWith, P]
+  by_cases h3 : 3 ≤ (canonicalSchedule h).depth
   · obtain ⟨heq, -, -⟩ := leafSub_eq_ge3 (w := w) (base := base) h h3 u
-    rw [ite_eq_left h3]
+    rw [ite_eq_left h3, ite_eq_right (Nat.lt_irrefl _)]
     refine ⟨?_, rfl⟩
-    change sub3BaseOffOf P + _ = _
-    dsimp only [P, sub3NodeOff] at heq ⊢
+    change sub3BaseOffOf (canonicalSchedule h) + _ = _
+    dsimp only [sub3NodeOff] at heq ⊢
     omega
-  · rw [ite_eq_right h3]
+  · rw [ite_eq_right h3, ite_eq_right (Nat.lt_irrefl _)]
     dsimp only [CoreRegion.toFin, coreStreamCut, leafSubBitOff, TreeLayout.leafStageEnv,
       canonicalTreeLayout, canonicalMinimapReplaceLayout, mkCanonicalDfsEnv]
     rw [ite_eq_left (Nat.lt_of_not_ge h3)]
@@ -1000,7 +1009,7 @@ end Spans
 /-! ## Section 2: Recursive `AddressSpaceStore` Representation Invariants -/
 
 /-- Zero-based `AddressSpaceStore NodeSlot` representation of an inner node `nd : P.InnerNode ℓ`
-(`2 ≤ ℓ < P.depth`), including its mirrored `sub3Seed` and `sub3Meta` slices when `3 ≤ ℓ`. -/
+(`2 ≤ ℓ < P.depth`), including its mirrored `sub3Seed` slice when `3 ≤ ℓ`. -/
 structure InnerNodeRep (P : TreeSchedule) (w ℓ : ℕ) (nd : P.InnerNode ℓ)
     (v : AddressSpaceStore NodeSlot) : Prop where
   /-- Primary (or alternate) hash seed extracted from `.seed`. -/
@@ -1025,10 +1034,6 @@ structure InnerNodeRep (P : TreeSchedule) (w ℓ : ℕ) (nd : P.InnerNode ℓ)
   /-- Mirrored hash seed in `.sub3Seed` when `3 ≤ ℓ`. -/
   sub3Seed_eq : 3 ≤ ℓ →
     nd.seed = extractNodeSeed P ℓ 0 0 P.cap w ((v .sub3Seed).packWords w)
-  /-- Mirrored SWAR slot-metadata word in `.sub3Meta` when `3 ≤ ℓ`. -/
-  sub3MetaRep : 3 ≤ ℓ →
-    InnerTableMetaRep ⟨w, 0, 0, 0, P.tableCap ℓ, P.idBits ℓ, 0, 0⟩
-      nd.table.tableMeta ((v .sub3Meta).packWords w)
   /-- Waiting list stored in `.wait`. -/
   waitRep : WaitingListRep
     ⟨w, 0, 0, P.waitCap ℓ, Nat.clog 2 (P.waitCap ℓ + 1), P.idBits ℓ, P.idBits (ℓ - 1)⟩

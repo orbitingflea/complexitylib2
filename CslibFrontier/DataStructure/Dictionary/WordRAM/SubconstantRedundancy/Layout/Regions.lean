@@ -96,7 +96,7 @@ inductive CoreRegion where
   | altSeeds
   /-- Per-node waiting-list region (`2 ≤ ℓ ≤ depth`). -/
   | wait
-  /-- Inner-node SWAR metadata region (`2 ≤ ℓ < depth`). -/
+  /-- Level-2 inner-node SWAR metadata region (empty when `depth < 3`). -/
   | innerMeta
   /-- DFS-indexed level-3 subtree metadata region (empty when `depth < 3`). -/
   | sub3

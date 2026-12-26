@@ -25,9 +25,10 @@ dispatching inner levels (`2 ≤ ℓ < depth`) to `buildNodeInnerEnvGenProg` and
 and leaf level (`ℓ = depth`) to `Layout.stageLeafHdrGenProg` and `minimapQueryGenProg`:
 
 1. **Composed node-operation records (`NodeSubEnv`, `nodeSubEnvOf`, `waitParamsOfSub`,
-   `NodeKeySubArgs`)**: flat `word_enc_structure` records with `WordEncoding` instances (`33` and
-   `36` words) plus the `5`-word `WaitEnvParams` projection, reusing `Layout.LeafStageEnv`,
-   `LeafSpillParams`, and `Ops.InnerEnvParams` with zero duplicated layout helpers.
+   `sub3ParamsOfSub`, `NodeKeySubArgs`)**: flat `word_enc_structure` records with `WordEncoding`
+   instances (`33` and `36` words) plus the `5`-word `WaitEnvParams` and `3`-word `Sub3Params`
+   projections, reusing `Layout.LeafStageEnv`, `LeafSpillParams`, and `Ops.InnerEnvParams` with zero
+   duplicated layout helpers.
 2. **Uniform single-node lookup (`nodeQuerySubGenProg`, `NodeQuerySubPre`,
    `realizes_nodeQuerySubGen`)**: parameter-free (`¬ReadsWidth`) `Realizes .exact` (`work = 0`)
    lookup enforcing `2 ≤ a.level ∧ a.level ≤ a.env.ls.depth` and returning `MinimapQueryResult`
@@ -41,9 +42,9 @@ and leaf level (`ℓ = depth`) to `Layout.stageLeafHdrGenProg` and `minimapQuery
 ## Main definitions
 
 * `Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.NodeSubEnv`, `encNodeSubEnv`,
-  `nodeSubEnvOf`, `waitParamsOfSub`: compact `33`-word non-root node environment composed from
-  `LeafStageEnv`, `LeafSpillParams`, and `InnerEnvParams`, plus its `5`-word `WaitEnvParams`
-  projection.
+  `nodeSubEnvOf`, `waitParamsOfSub`, `sub3ParamsOfSub`: compact `33`-word non-root node environment
+  composed from `LeafStageEnv`, `LeafSpillParams`, and `InnerEnvParams`, plus its `5`-word
+  `WaitEnvParams` and `3`-word `Sub3Params` projections.
 * `NodeKeySubArgs`, `encNodeKeySubArgs`, `nodeQueryResultOf`: shared `36`-word keyed non-root node
   argument record and canonical `Option (Fin Q × Fin V) → MinimapQueryResult` encoder.
 * `nodeQuerySubGenProg`, `NodeQuerySubPre`: uniform non-root (`2 ≤ ℓ ≤ depth`) node lookup program
@@ -115,6 +116,10 @@ instance : WordEncoding NodeSubEnv := ⟨33, encNodeSubEnv⟩
 abbrev waitParamsOfSub (ns : NodeSubEnv) : WaitEnvParams :=
   ⟨ns.ls.mm.streamBase, ns.ls.mm.w, ns.ip.descBaseOff, ns.ip.descFieldBits, ns.ls.depth⟩
 
+/-- Project the `3`-word `Sub3Params` from live `NodeSubEnv` fields. -/
+abbrev sub3ParamsOfSub (ns : NodeSubEnv) : Sub3Params :=
+  ⟨ns.ls.sub3BaseOff, ns.ls.sub3TotalBits, ns.ls.cumBranchBits3⟩
+
 /-- Shared `36`-word argument record `(env, level, node, key)` for keyed non-root node operations
 (`2 ≤ level ≤ depth`). -/
 structure NodeKeySubArgs where
@@ -166,7 +171,7 @@ private theorem match_eq_nodeQueryResultOf {Q V : ℕ} {o : Option (Fin Q × Fin
 `⟨env, ℓ, u, k⟩ ↦ ⟨found, quot, val⟩` (`36`-word input, `cost ≤ 54`). -/
 def nodeQuerySubGenProg (a : NodeKeySubArgs) : Memory.Prog MinimapQueryResult :=
   if a.level < a.env.ls.depth then do
-    let ie ← buildNodeInnerEnvGenProg ((a.env.ip, a.level), a.node)
+    let ie ← buildNodeInnerEnvGenProg (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node)
     let res ← innerQueryGenProg (ie, a.key)
     unpackQueryResult res
   else do
@@ -178,10 +183,11 @@ def nodeQuerySubGenProg (a : NodeKeySubArgs) : Memory.Prog MinimapQueryResult :=
 @[expose] def NodeQuerySubPre (w : ℕ) (a : NodeKeySubArgs) (s : Memory.State) : Prop :=
   2 ≤ a.level ∧ a.level ≤ a.env.ls.depth ∧
   (a.level < a.env.ls.depth →
-    BuildNodeInnerEnvPre w ((a.env.ip, a.level), a.node) s ∧
+    BuildNodeInnerEnvPre w (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node) s ∧
     InnerQueryPre w
       ((Memory.spec 0).clientResult s
-        (buildNodeInnerEnvGenProg ((a.env.ip, a.level), a.node)), a.key) s) ∧
+        (buildNodeInnerEnvGenProg (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node)),
+        a.key) s) ∧
   (¬ a.level < a.env.ls.depth →
     StageLeafHdrPre w (a.env.ls, a.node) s ∧
     Fits w (a.env.ls.mm.nLeaf * a.env.sp.memBits) ∧
@@ -201,7 +207,7 @@ theorem realizes_nodeQuerySubGen :
     obtain ⟨_, _, hr_in, hr_lf⟩ := h
     first
     | (obtain ⟨hbi, hiq⟩ := hr_in ‹_›
-       try rw [(buildNodeInnerEnv_state_and_cost d.env.ip d.level d.node s).1]
+       try rw [(buildNodeInnerEnv_state_and_cost _ _ _ _ _).1]
        first | exact hbi | exact hiq)
     | (obtain ⟨hst, hfit_sl, hfit_off, hmq⟩ := hr_lf ‹_›
        dsimp only [leafSlotsBitOff] at hfit_off hmq
@@ -238,7 +244,7 @@ private theorem nodeQuerySub_inner_spec
   intro P tl arg
   have hrdy := canonical_seedEvalReady h hU hV.le hfr hrep.clmulRep
   obtain ⟨hbi_pre, hbi_st, hbi_vh, hbi_mc, hbi_res, hmbd, hpbd⟩ :=
-    buildNodeInnerEnv_canonical_spec hU hV.le hfr hrep h2 hlt u
+    buildNodeInnerEnv_canonical_spec hU hfr hrep h2 hlt u
   obtain ⟨hwth_fbo, hfbo_tb⟩ := canonical_workTmpHdr_bounds h
   set ie := nodeInnerTableEnv h w tl.mm.streamBase ℓ u.val
   have hir := hrep.innerRep ℓ h2 hlt u
@@ -246,7 +252,8 @@ private theorem nodeQuerySub_inner_spec
   have hiq_pre : InnerQueryPre w (ie, k.val) s :=
     ⟨layoutTotalBits h, (st.inner ℓ h2 hlt u).table.tableMeta, rfl, k.isLt, hir.metaRep,
       hir.quotBits_le_w, hir.valBits_le_w, hmbd_tb, hpbd, hrdy.hfit_tb, hrdy.hfr_st⟩
-  have hbi_ft : Memory.FramedTriple w s (buildNodeInnerEnvGenProg ((innerParamsOf tl, ℓ), u.val))
+  have hbi_ft : Memory.FramedTriple w s
+      (buildNodeInnerEnvGenProg (((innerParamsOf tl, sub3ParamsOf tl), ℓ), u.val))
       48 ∅ fun ie' t => ie' = ie ∧ t = s :=
     framedTriple_iff_realization.mpr
       ⟨hbi_vh, hbi_mc.le, hbi_st.symm ▸ Memory.Modifies.refl ∅ s, ⟨hbi_res, hbi_st⟩⟩
@@ -467,9 +474,10 @@ private example :
       ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩ := by
     have h0 (off : ℕ) : readBitsAt 0 off 4 16 (fun _ => 0) = 0 := readBitSlice_zero rfl rfl
     simp only [readLevelDescPure, s₀, h0]
-  obtain ⟨_, _, hbi_res⟩ := buildNodeInnerEnv_state_and_cost ip₀ 2 0 s₀
+  obtain ⟨_, _, hbi_res⟩ := buildNodeInnerEnv_state_and_cost ip₀ ⟨0, 0, 0⟩ 2 0 s₀
   obtain ⟨_, _, hld_res⟩ := readLevelDesc_state_and_cost ⟨0, 0, 4, 16, 2⟩ s₀
-  have hie_eq : (Memory.spec 0).clientResult s₀ (buildNodeInnerEnvGenProg ((ip₀, 2), 0)) =
+  have hie_eq : (Memory.spec 0).clientResult s₀
+      (buildNodeInnerEnvGenProg (((ip₀, ⟨0, 0, 0⟩), 2), 0)) =
       ⟨16, 0, 0, 0, 0, 0, 0, 0⟩ := by
     rw [hbi_res]
     dsimp only [ip₀]
@@ -485,18 +493,19 @@ private example :
   have hpre₀ : NodeQuerySubPre 16 arg₀ s₀ := by
     refine ⟨by decide, by decide, fun _ => ⟨⟨hloc, ?_⟩, ?_⟩,
       fun hge => absurd (by decide : 2 < 3) hge⟩
-    · dsimp only [arg₀, ip₀]
+    · dsimp only [arg₀, ip₀, ls₀, sub3ParamsOfSub]
       rw [hld_res, hdesc0]
-      exact ⟨by decide, by decide, by decide, by decide, by decide, by decide⟩
-    · rw [hie_eq]
+      decide
+    · dsimp only [arg₀, ls₀, sub3ParamsOfSub]
+      rw [hie_eq]
       exact ⟨300, (StorageTable.empty 0 0 le_rfl le_rfl).tableMeta, rfl, by decide, hmeta,
         by decide, by decide, by decide, by decide, by decide, by decide⟩
   have hft₀ : Memory.FramedTriple 16 s₀ (nodeQuerySubGenProg arg₀) 54 ∅
       (fun out t => out = ⟨0, 0, 0⟩ ∧ t = s₀) := by
     dsimp only [nodeQuerySubGenProg, arg₀]
     rw [ite_eq_left (by decide : 2 < ls₀.depth)]
-    have hbi_ft := buildNodeInnerEnvGenProg_framedTriple (ip := ip₀) (ℓ := 2) (u := 0)
-      (totalBits := 300) (s := s₀) rfl (by decide) (by decide) (by decide) (by decide)
+    have hbi_ft := buildNodeInnerEnvGenProg_framedTriple (ip := ip₀) (s3 := ⟨0, 0, 0⟩) (ℓ := 2)
+      (u := 0) (totalBits := 300) (s := s₀) rfl (by decide) (by decide) (by decide) (by decide)
     dsimp only [ip₀] at hbi_ft
     rw [hdesc0] at hbi_ft
     refine hbi_ft.call_eq (c₂ := 6) subset_rfl ?_

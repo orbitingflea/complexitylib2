@@ -13,6 +13,7 @@ public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundan
 public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeRebuild.Base
 import CslibFrontier.Computability.WordRAM.Realization.FramedLoop
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSample.LoopDensity
 import CslibFrontier.Tactic.StrideOmega
 
@@ -1027,7 +1028,7 @@ theorem buildNodeInnerEnv_of_base
       (2 ^ (canonicalSchedule h).idBits (canonicalSchedule h).depth)
       ((canonicalSchedule h).nLow (canonicalSchedule h).depth)}
     {st_base : (canonicalSchedule h).TreeState} {s_base s : Memory.State}
-    (hU : U ≤ 2 ^ w) (hV : V ≤ 2 ^ w)
+    (hU : U ≤ 2 ^ w)
     (hfr : base + totalSpaceWords h w ≤ s_base.frontier)
     (hrep_base : TreeMemRep h w base scheme st_base padCard s_base.mem)
     (hst : AgreesStaticWith h w base s_base s)
@@ -1035,13 +1036,14 @@ theorem buildNodeInnerEnv_of_base
     (u : Fin ((canonicalSchedule h).numNodes ℓ)) :
     let tl := canonicalTreeLayout h w base
     let ip := innerParamsOf tl
-    BuildNodeInnerEnvPre w ((ip, ℓ), u.val) s ∧
-    Memory.FramedTriple w s (buildNodeInnerEnvGenProg ((ip, ℓ), u.val)) 48 ∅ fun ie t =>
+    let s3 := sub3ParamsOf tl
+    BuildNodeInnerEnvPre w (((ip, s3), ℓ), u.val) s ∧
+    Memory.FramedTriple w s (buildNodeInnerEnvGenProg (((ip, s3), ℓ), u.val)) 48 ∅ fun ie t =>
       ie = nodeInnerTableEnv h w tl.mm.streamBase ℓ u.val ∧ t = s := by
-  intro tl ip
+  intro tl ip s3
   let loc : LevelDescLoc := ⟨ip.streamBase, ip.descBaseOff, ip.descFieldBits, ip.w, ℓ⟩
   obtain ⟨hpre_b, _, _, _, hres_b, _, _⟩ :=
-    buildNodeInnerEnv_canonical_spec hU hV hfr hrep_base h2 hlt u
+    buildNodeInnerEnv_canonical_spec hU hfr hrep_base h2 hlt u
   obtain ⟨hds, hsa, haw, _⟩ := seedRegion_le_waitRegion (canonicalSchedule h)
   have hdesc_s := hrep_base.descRep.congr fun off _ hhi =>
     hst.low_bits off _ (hhi.trans (hds.trans (hsa.trans haw)))
@@ -1055,17 +1057,17 @@ theorem buildNodeInnerEnv_of_base
   obtain ⟨⟨totalBits, hw_eq, hfb_pos, hfb_w, hbd, hfit, hfr_b⟩, hfits⟩ := hpre_b
   have hfr_s : ip.streamBase + packedWords totalBits 1 w ≤ s.frontier :=
     hfr_b.trans_eq hst.fr_eq.symm
-  have hpre_s : BuildNodeInnerEnvPre w ((ip, ℓ), u.val) s := by
+  have hpre_s : BuildNodeInnerEnvPre w (((ip, s3), ℓ), u.val) s := by
     refine ⟨⟨totalBits, hw_eq, hfb_pos, hfb_w, hbd, hfit, hfr_s⟩, ?_⟩
     dsimp only [loc] at hd_eq
     dsimp only
     rw [hd_eq]
     exact hfits
-  obtain ⟨_, _, hsc_b⟩ := buildNodeInnerEnv_state_and_cost ip ℓ u.val s_base
-  have hft := buildNodeInnerEnvGenProg_framedTriple (totalBits := totalBits) (ip := ip)
+  obtain ⟨_, _, hsc_b⟩ := buildNodeInnerEnv_state_and_cost ip s3 ℓ u.val s_base
+  have hft := buildNodeInnerEnvGenProg_framedTriple (totalBits := totalBits) (ip := ip) (s3 := s3)
     (ℓ := ℓ) (u := u.val) hw_eq hfb_pos hbd (lt_of_lt_of_le hfb_pos hfb_w) hfr_s
   refine ⟨hpre_s, hft.mono le_rfl fun ie t ⟨hie, ht⟩ => ⟨?_, ht⟩⟩
-  exact hie.trans ((congrArg (innerEnvOfDesc ip u.val) (hpure.trans hrd_b.symm)).trans
+  exact hie.trans ((congrArg (innerEnvOfDesc ip s3 ℓ u.val) (hpure.trans hrd_b.symm)).trans
     (hsc_b.symm.trans hres_b))
 
 /-- Postcondition of `stageLeafHdr_of_base` after staging leaf `u`'s packed minimap header into

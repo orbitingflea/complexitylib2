@@ -46,9 +46,9 @@ region containment/disjointness, `TreeMemRep` congruence/inhabitation, and downs
 ## Main definitions
 
 * `Cslib.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.seedBaseOffOf`,
-  `altSeedBaseOffOf`, `waitBaseOffOf`, `metaBaseOffOf`, `sub3RelNodeOff`,
-  `canonicalLayoutOffsets`: per-level hash-seed, waiting-list, inner-metadata, and relative
-  level-3 DFS subtree node offsets.
+  `altSeedBaseOffOf`, `waitBaseOffOf`, `metaBaseOffOf`, `sub3RelNodeOff`, `sub3NodeOff`,
+  `canonicalLayoutOffsets`: per-level hash-seed, waiting-list, level-2 inner-metadata, and
+  relative and absolute level-3 DFS subtree node offsets.
 * `TreeDepthLayout`, `encTreeDepthLayout`, `TreeWorkLayout`, `encTreeWorkLayout`, `TreeLayout`,
   `encTreeLayout`, `canonicalTreeLayout`, `relocateTreeLayout`: unified `92`-word runtime layout
   record, faithful encodings, and `base`-relocation map.
@@ -167,7 +167,8 @@ theorem seedBaseOffOf_add_nodeHashSeedBits_le (P : TreeSchedule) {ℓ u : ℕ}
 @[expose] def waitBaseOffOf (P : TreeSchedule) (ℓ : ℕ) : ℕ :=
   waitRegionOffOf P + ∑ j ∈ Finset.range ℓ, levelWaitSliceBits P j
 
-/-- Starting bit offset of level `ℓ`'s inner-node metadata slice. -/
+/-- Starting bit offset of level `ℓ`'s slice in the level-2 inner-node metadata region (nonzero
+width only at `ℓ = 2 < depth`; levels `3 ≤ ℓ < depth` store metadata inside `sub3NodeOff`). -/
 @[expose] def metaBaseOffOf (P : TreeSchedule) (ℓ : ℕ) : ℕ :=
   metaRegionOffOf P + ∑ j ∈ Finset.range ℓ, levelInnerMetaSliceBits P j
 
@@ -176,6 +177,10 @@ theorem seedBaseOffOf_add_nodeHashSeedBits_le (P : TreeSchedule) {ℓ u : ℕ}
 @[expose] def sub3RelNodeOff (P : TreeSchedule) (u₃ j v_rel : ℕ) : ℕ :=
   u₃ * sub3TotalBits P (leafSubBitsOf P) +
     sub3RelOff P (leafSubBitsOf P) j + v_rel * sub3NodeBits P (leafSubBitsOf P) j
+
+/-- Canonical bitstream offset of node `(j, v_rel)` inside level-3 DFS subtree slice `u₃`. -/
+@[expose] def sub3NodeOff (P : TreeSchedule) (u₃ j v_rel : ℕ) : ℕ :=
+  sub3BaseOffOf P + sub3RelNodeOff P u₃ j v_rel
 
 /-- Bundle of per-level layout offset functions matching `Layout.Schedule` and `Layout.Space`. -/
 @[expose] def canonicalLayoutOffsets (P : TreeSchedule) : LayoutOffsets where
@@ -873,7 +878,8 @@ attribute [irreducible] leafSubBitOffGenProg stageLeafHdrGenProg commitLeafHdrGe
   idCurBits := P.idBits ℓ
   idPrevBits := P.idBits (ℓ - 1)
 
-/-- Child `InnerTableEnv` for inner node `(ℓ, u)` (`2 ≤ ℓ < depth`). -/
+/-- Child `InnerTableEnv` for inner node `(ℓ, u)` (`2 ≤ ℓ < depth`), placing `metaBitOff` in
+`metaBaseOffOf` when `ℓ < 3` and inside the node's `sub3NodeOff` entry when `3 ≤ ℓ`. -/
 @[expose] def nodeInnerTableEnv {U V n R p_min q_min p_max q_max : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max)
     (w streamBase ℓ u : ℕ) : InnerTableEnv :=
@@ -881,9 +887,12 @@ attribute [irreducible] leafSubBitOffGenProg stageLeafHdrGenProg commitLeafHdrGe
   let qb := Nat.clog 2 (P.quotUniv ℓ)
   let vb := Nat.clog 2 P.valBound
   let basePay := payloadBaseOffOf h + cumPayloadQuotBitsOf P ℓ + cumPayloadSlotsOf P ℓ * vb
+  let cb := cumBranchFrom P 3 ℓ
   { w := w
     streamBase := streamBase
-    metaBitOff := metaBaseOffOf P ℓ + u * nodeInnerMetaBits P ℓ
+    metaBitOff :=
+      if ℓ < 3 then metaBaseOffOf P ℓ + u * nodeInnerMetaBits P ℓ
+      else sub3NodeOff P (u / 2 ^ cb) ℓ (u % 2 ^ cb) + P.nodeHashSeedBits ℓ
     payloadBitOff := basePay + u * (P.tableCap ℓ * (qb + vb))
     cap := P.tableCap ℓ
     idBits := P.idBits ℓ

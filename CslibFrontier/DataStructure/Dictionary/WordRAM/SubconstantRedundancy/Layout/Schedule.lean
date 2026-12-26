@@ -379,11 +379,12 @@ theorem levelSeedSliceBits_eq (P : TreeSchedule) {ℓ : ℕ} (hℓ : ℓ ≤ P.d
 @[expose] def nodeInnerMetaBits (P : TreeSchedule) (ℓ : ℕ) : ℕ :=
   P.tableCap ℓ * (P.idBits ℓ + 4)
 
-/-- Total SWAR `metaWord` bit width across all nodes at inner level `2 ≤ ℓ < depth`. -/
+/-- Total SWAR `metaWord` bit width across all nodes at inner level `ℓ = 2 < depth` (levels
+`3 ≤ ℓ < depth` store their `metaWord` inside `sub3RegionBitsOf`). -/
 @[expose] def levelInnerMetaSliceBits (P : TreeSchedule) (ℓ : ℕ) : ℕ :=
-  if 2 ≤ ℓ ∧ ℓ < P.depth then P.numNodes ℓ * nodeInnerMetaBits P ℓ else 0
+  if ℓ = 2 ∧ ℓ < P.depth then P.numNodes ℓ * nodeInnerMetaBits P ℓ else 0
 
-/-- Base bit offset of the inner-node metadata region. -/
+/-- Base bit offset of the level-2 inner-node metadata region. -/
 @[expose] def metaRegionOffOf (P : TreeSchedule) : ℕ :=
   waitRegionOffOf P + ∑ j ∈ Finset.range (P.depth + 1), levelWaitSliceBits P j
 

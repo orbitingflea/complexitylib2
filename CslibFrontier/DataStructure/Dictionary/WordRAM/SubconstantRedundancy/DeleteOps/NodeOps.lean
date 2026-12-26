@@ -7,9 +7,11 @@ Authors: Renfei Zhou
 module
 -- upstream: candidate
 
-public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.UpdateOps.Mirror
+public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.NodeQuery
+public import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.UpdateOps.Frame
 import CslibFrontier.Computability.WordRAM.Realization.FramedLoop
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Layout.Bounds
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeSample.LoopGeom
 import CslibFrontier.Tactic.StrideOmega
@@ -18,7 +20,7 @@ import CslibFrontier.Tactic.StrideOmega
 # Deletion Path-Stack Scratch Helpers and Non-Root Node Primitives
 
 Original formalization infrastructure toward `#5349` ([LiLiangYuZhou2024], `arXiv:2310.20536v1`,
-Section 5.3, Algorithm 3, `DeleteAndGetQuotient`, with level-3 DFS metadata mirroring from
+Section 5.3, Algorithm 3, `DeleteAndGetQuotient`, with in-place level-3 DFS metadata updates from
 Section 5.6 and workspace scratch reuse toward Section 5.5, Algorithm 4). Provides:
 
 1. **Path-stack scratch helpers (`workPathOff`):** `readWorkPathFieldGenProg` (`cost ≤ 2`,
@@ -36,7 +38,7 @@ Section 5.6 and workspace scratch reuse toward Section 5.5, Algorithm 4). Provid
 3. **Uniform non-root pop-and-replace:** `nodeReplaceSubGenProg` (requiring `U ≤ 2 ^ w` and
    `V < 2 ^ w`, full-bitstream frame) popping the head of `(ℓ, u)`'s nonempty waiting list and
    replacing `kOld` with `(yCur, (qNew, vNew))`, refining `TreeState.replaceAtNode` at cost `≤ 280`
-   for `2 ≤ ℓ < depth` (via `innerReplaceGenProg` and `mirrorSub3InnerMetaGenProg`) and
+   for `2 ≤ ℓ < depth` (via `innerReplaceGenProg`, updating `sub3` directly when `3 ≤ ℓ`) and
    `≤ 112 * DynamicMatching.rounds scheme (st.leaves u).dom + 388` for `ℓ = depth` (via
    `stageLeafHdrGenProg`, `minimapReplaceGenProg`, and `commitLeafHdrGenProg`), while preserving
    `rootForestPot` and every bitstream slice contained in `[workPathOffOf P, forestBitOffOf P)`.
@@ -707,16 +709,15 @@ instance : WordEncoding NodeReplaceSubArgs := ⟨43, encNodeReplaceSubArgs⟩
 
 /-- Uniform non-root (`2 ≤ ℓ ≤ depth`) waiting-list pop and key replacement (`43`-word input):
 pops `(yCur, _)` from `(a.level, a.node)`'s waiting list, then replaces `a.kOld` with
-`(yCur, (a.qNew, a.vNew))` via `innerReplaceGenProg` + `mirrorSub3InnerMetaGenProg` when
+`(yCur, (a.qNew, a.vNew))` via `innerReplaceGenProg` when
 `a.level < a.env.ls.depth`, or via `stageLeafHdrGenProg` + `minimapReplaceGenProg` +
 `commitLeafHdrGenProg` otherwise. -/
 def nodeReplaceSubGenProg (a : NodeReplaceSubArgs) : Memory.Prog Unit := do
   let we ← buildNodeWaitEnvGenProg ((waitParamsOfSub a.env, a.level), a.node)
   let pr ← waitPopGenProg we
   if a.level < a.env.ls.depth then do
-    let ie ← buildNodeInnerEnvGenProg ((a.env.ip, a.level), a.node)
+    let ie ← buildNodeInnerEnvGenProg (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node)
     innerReplaceGenProg (ie, ⟨a.kOld, pr.1, a.qNew, a.vNew⟩)
-    mirrorSub3InnerMetaGenProg ⟨a.env, a.level, a.node⟩
   else do
     stageLeafHdrGenProg (a.env.ls, a.node)
     let slotsOff := a.env.ls.leafSlotsBaseOff + a.node * (a.env.ls.mm.nLeaf * a.env.sp.memBits)
@@ -739,20 +740,17 @@ structure NodeReplaceSubPre (w : ℕ) (a : NodeReplaceSubArgs) (s : Memory.State
   pop_pre :
     WaitPopPre w ((Memory.spec 0).clientResult s
       (buildNodeWaitEnvGenProg ((waitParamsOfSub a.env, a.level), a.node))) s
-  /-- Inner-branch (`a.level < depth`) obligations for `buildNodeInnerEnvGenProg`,
-  `innerReplaceGenProg`, and `mirrorSub3InnerMetaGenProg`. -/
+  /-- Inner-branch (`a.level < depth`) obligations for `buildNodeInnerEnvGenProg` and
+  `innerReplaceGenProg`. -/
   inner_pre : a.level < a.env.ls.depth →
     let we := (Memory.spec 0).clientResult s
       (buildNodeWaitEnvGenProg ((waitParamsOfSub a.env, a.level), a.node))
     let s₁ := (Memory.spec 0).clientState s (waitPopGenProg we)
     let yCur := ((Memory.spec 0).clientResult s (waitPopGenProg we)).1
     let ie := (Memory.spec 0).clientResult s₁
-      (buildNodeInnerEnvGenProg ((a.env.ip, a.level), a.node))
-    let rarg : InnerReplaceArgs := ⟨a.kOld, yCur, a.qNew, a.vNew⟩
-    BuildNodeInnerEnvPre w ((a.env.ip, a.level), a.node) s₁ ∧
-    InnerReplacePre w (ie, rarg) s₁ ∧
-    MirrorSub3InnerMetaPre w ⟨a.env, a.level, a.node⟩
-      ((Memory.spec 0).clientState s₁ (innerReplaceGenProg (ie, rarg)))
+      (buildNodeInnerEnvGenProg (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node))
+    BuildNodeInnerEnvPre w (((a.env.ip, sub3ParamsOfSub a.env), a.level), a.node) s₁ ∧
+    InnerReplacePre w (ie, ⟨a.kOld, yCur, a.qNew, a.vNew⟩) s₁
   /-- Leaf-branch (`¬ a.level < depth`) obligations for `stageLeafHdrGenProg`, slot-offset
   word-fit, `minimapReplaceGenProg`, and `commitLeafHdrGenProg`. -/
   leaf_pre : ¬ a.level < a.env.ls.depth →
@@ -777,7 +775,7 @@ theorem realizes_nodeReplaceSubGen :
     Realizes .exact nodeReplaceSubGenProg WordEncoding.encode WordEncoding.encode
       NodeReplaceSubPre (fun _ _ => 0) := by
   realize [realizes_buildNodeWaitEnvGen, realizes_waitPopGen, realizes_buildNodeInnerEnvGen,
-    realizes_innerReplaceGen, realizes_mirrorSub3InnerMetaGen, realizes_stageLeafHdrGen,
+    realizes_innerReplaceGen, realizes_stageLeafHdrGen,
     realizes_minimapReplaceGen, realizes_commitLeafHdrGen]
   all_goals
     first
@@ -788,11 +786,11 @@ theorem realizes_nodeReplaceSubGen :
     | (rw [(buildNodeWaitEnv_state_and_cost _ _ _ _).1]
        first
        | exact h.pop_pre
-       | (obtain ⟨hbi, hir, hmr⟩ := h.inner_pre ‹_›
+       | (obtain ⟨hbi, hir⟩ := h.inner_pre ‹_›
           first
           | exact hbi
-          | (rw [(buildNodeInnerEnv_state_and_cost _ _ _ _).1]
-             first | exact hir | exact hmr))
+          | (rw [(buildNodeInnerEnv_state_and_cost _ _ _ _ _).1]
+             exact hir))
        | (obtain ⟨hst, _, _, hmr, hcm⟩ := h.leaf_pre ‹_›
           dsimp only [leafSlotsBitOff] at hmr hcm
           first | exact hst | exact hmr | exact hcm))
@@ -896,17 +894,14 @@ private theorem WaitPopStep.finish
       let tl := canonicalTreeLayout h w base
       let s₁ := postPopState h w base ℓ u.val s
       let ie := (Memory.spec 0).clientResult s₁
-        (buildNodeInnerEnvGenProg ((innerParamsOf tl, ℓ), u.val))
+        (buildNodeInnerEnvGenProg (((innerParamsOf tl, sub3ParamsOf tl), ℓ), u.val))
       let rarg : InnerReplaceArgs := ⟨kOld, yCur.val, qNew, vNew⟩
-      (BuildNodeInnerEnvPre w ((innerParamsOf tl, ℓ), u.val) s₁ ∧
-        InnerReplacePre w (ie, rarg) s₁ ∧
-        MirrorSub3InnerMetaPre w ⟨nodeSubEnvOf tl, ℓ, u.val⟩
-          ((Memory.spec 0).clientState s₁ (innerReplaceGenProg (ie, rarg)))) ∧
+      (BuildNodeInnerEnvPre w (((innerParamsOf tl, sub3ParamsOf tl), ℓ), u.val) s₁ ∧
+        InnerReplacePre w (ie, rarg) s₁) ∧
       Memory.FramedTriple w s₁
         (do
-          let ie' ← buildNodeInnerEnvGenProg ((innerParamsOf tl, ℓ), u.val)
-          innerReplaceGenProg (ie', rarg)
-          mirrorSub3InnerMetaGenProg ⟨nodeSubEnvOf tl, ℓ, u.val⟩)
+          let ie' ← buildNodeInnerEnvGenProg (((innerParamsOf tl, sub3ParamsOf tl), ℓ), u.val)
+          innerReplaceGenProg (ie', rarg))
         cBody (Set.Ico tl.mm.streamBase (tl.mm.streamBase + packedWords (layoutTotalBits h) 1 w))
         fun _ t => PreWorkUpdatePost h w base padCard scheme st_mid mem_mid s_mid t)
     (hleaf : ¬ ℓ < (canonicalSchedule h).depth →
@@ -1016,30 +1011,32 @@ private theorem nodeReplaceSub_inner_spec
     wp.wf₁ wp.mod₁ wp.wait₁ wp.frame₁
   have hrdy₁ := canonical_seedEvalReady h hU hV wp.fr₁ hp₁.rep.clmulRep
   obtain ⟨hbi_p, hbi_s, hbi_v, hbi_m, hbi_r, hmbd, hpbd⟩ :=
-    buildNodeInnerEnv_canonical_spec hU hV wp.fr₁ hp₁.rep h2 hlt u
+    buildNodeInnerEnv_canonical_spec hU wp.fr₁ hp₁.rep h2 hlt u
   have hir₁ := hp₁.rep.innerRep ℓ h2 hlt u
   rw [st.inner_updateInner_self] at hir₁
   rw [st.nodeDom_inner (Nat.one_le_of_lt h2) h2 hlt hlt.le u] at hold hnew
   have hmbd_tb := (Nat.le_add_right _ _).trans_lt ((hmbd.trans_le (Nat.le_add_right _ _)).trans
     (wp.r.wth_fbo.trans (forestBitOff_lt_layoutTotalBits h)))
-  have hir_ft := (innerReplace_framedTriple (tbl := (st.inner ℓ h2 hlt u).table) rfl hp₁.wf hir₁
-    hmbd_tb hpbd hrdy₁.hfr_st kOld yCur qNew vNew hold hnew).wellFormed hp₁.wf
-  obtain ⟨_, _, hm₂, ⟨hfr₂, hir₂, hfm₂⟩, hwf₂⟩ := framedTriple_iff_realization.mp hir_ft
+  obtain ⟨_, s₂, _, _, hir_eq, hm, ⟨hfr₂, hir₂, hfm₂⟩, hwf₂⟩ :=
+    ((innerReplace_framedTriple (tbl := (st.inner ℓ h2 hlt u).table) rfl hp₁.wf hir₁
+      hmbd_tb hpbd hrdy₁.hfr_st kOld yCur qNew vNew hold hnew).wellFormed hp₁.wf).exists_eq
   let nd' := { st.inner ℓ h2 hlt u with
     wait := wait', table := (st.inner ℓ h2 hlt u).table.replace kOld yCur (qNew, vNew) hold hnew }
-  obtain ⟨hmr_p, hmr_ft⟩ := mirrorSub3InnerMeta_canonical_spec hU (wp.fr₁.trans_eq hfr₂.symm) hwf₂
-    hp₁.rep (clmul_of_stream_modifies hU wp.fr₁ hp₁.rep.clmulRep hm₂) h2 hlt u nd'
+  obtain ⟨hr₂, hp₂⟩ := treeMemRep_of_inner_write hU hp₁.rep
+    (clmul_of_stream_modifies hU wp.fr₁ hp₁.rep.clmulRep hm) h2 hlt u nd'
     (by rw [st.inner_updateInner_self]) (by rw [st.inner_updateInner_self]) hir₂ hfm₂
-  refine wp.finish (cBody := 118) hp₁ h2 hlt.le (fun _ => ⟨?_,
-      (FramedTriple.of_readOnly hbi_v hbi_s hbi_r hbi_m.le).call_eq (c₂ := 70) (Set.empty_subset _)
-        (hir_ft.seq (c₂ := 54) subset_rfl (hmr_ft.frame_mono (forest_ico_subset_stream h)))⟩)
-    (fun hge => absurd hlt hge) hfr₂ rfl ?_ (fun o wd ho hhi => hfm₂ o wd
-      (Or.inr (hmbd.le.trans ((Nat.le_add_right _ _).trans ho))) (Or.inl (hhi.trans
-        (wp.r.fbo_pay.trans (innerPayload_bounds_canonical h w tl.mm.streamBase ℓ h2 hlt u).1))))
-    le_rfl
+  refine wp.finish (cBody := 48 + 16) (s_mid := s₂) (st_mid := (st.updateInner ℓ h2 hlt u
+      { st.inner ℓ h2 hlt u with wait := wait' }).updateInner ℓ h2 hlt u nd') hp₁ h2 hlt.le
+    (fun _ => ⟨?_, ?_⟩) (absurd hlt) hfr₂ rfl ?_ (fun o wd ho hhi => hfm₂ o wd (Or.inr
+      (hmbd.le.trans ((Nat.le_add_right _ _).trans ho))) (Or.inl (hhi.trans (wp.r.fbo_pay.trans
+        (innerPayload_bounds_canonical h w tl.mm.streamBase ℓ h2 hlt u).1)))) (by decide)
   · rw [hbi_r]
     exact ⟨hbi_p, ⟨layoutTotalBits h, _, rfl, kOld.isLt, yCur.isLt, hir₁.metaRep,
-      hir₁.quotBits_le_w, hir₁.valBits_le_w, hmbd_tb, hpbd, hrdy₁.hfit_tb, hrdy₁.hfr_st⟩, hmr_p⟩
+      hir₁.quotBits_le_w, hir₁.valBits_le_w, hmbd_tb, hpbd, hrdy₁.hfit_tb, hrdy₁.hfr_st⟩⟩
+  · refine (FramedTriple.of_readOnly hbi_v hbi_s hbi_r hbi_m.le).call_eq (c₂ := 16)
+      (Set.empty_subset _) ?_
+    refine hir_eq.call_eq_tail subset_rfl ?_
+    exact ⟨rfl, hwf₂, hr₂, hp₂, fun _ _ _ => rfl⟩
   · rw [st.replaceAtNode_inner_of_mem scheme h2 hlt u wait' kOld yCur (qNew, vNew) hold hnew]
     refine congrArg (fun f => { st with inner := f })
       (a₁ := ((st.updateInner ℓ h2 hlt u { st.inner ℓ h2 hlt u with wait := wait' }).updateInner
@@ -1194,8 +1191,7 @@ theorem nodeReplaceSub_spec
   by_cases hlt : ℓ < (canonicalSchedule h).depth
   · simpa only [dite_eq_left hlt] using
       nodeReplaceSub_inner_spec hU hV.le hfr hwf hrep h2 hlt u hne hpop kOld hold hnew qNew vNew
-  · have hd : ℓ = (canonicalSchedule h).depth := Nat.le_antisymm hℓ (Nat.not_lt.mp hlt)
-    subst hd
+  · obtain rfl : ℓ = (canonicalSchedule h).depth := Nat.le_antisymm hℓ (Nat.not_lt.mp hlt)
     simpa only [dite_eq_right (lt_irrefl (canonicalSchedule h).depth)] using
       nodeReplaceSub_leaf_spec hU hV hfr hwf hrep u hne hpop kOld hold hnew qNew vNew
 
@@ -1289,7 +1285,7 @@ private def sampleNodeMem : ℕ → ℕ
   | 114 => 8018 | 128 => 1 | _ => 0
 
 private def sampleNodeEnv (depth : ℕ) : NodeSubEnv :=
-  ⟨⟨⟨64, 0, 1, 1, 1, 1, 1, 0, 0⟩, depth, 0, 0, 8320, 6, 0, 0, 0, 0, 0, 0, 0, 0⟩,
+  ⟨⟨⟨64, 0, 1, 1, 1, 1, 1, 0, 0⟩, depth, 0, 0, 8192, 6, 0, 0, 0, 0, 0, 0, 0, 0⟩,
    ⟨64, 1, 0, 0, 0⟩, ⟨0, 64, 0, 64, 8256, 1⟩⟩
 
 private theorem sample_desc_congr {m₁ m₂ : ℕ → ℕ} {ℓ : ℕ} (hℓ : ℓ ≤ 4)
@@ -1372,11 +1368,11 @@ private example :
     mk 3 1 (Or.inl rfl) (by decide), mk 3 0 (Or.inl rfl) (by decide)⟩
 
 /-- Unconditional `Memory.Prog`-level witness (not a compiled native Word-RAM run, and without
-`TreeMemRep`) of `NodeReplaceSubPre` at `w = 64` on the active mirrored inner branch
+`TreeMemRep`) of `NodeReplaceSubPre` at `w = 64` on the `sub3`-backed inner branch
 `level = 3 < depth = 4`, using an explicit word-aligned `LevelDesc` table (`fieldBits = 64`), a
-nonempty waiting list holding `(1, 2)`, and a 1-slot inner `StorageTable` holding `kOld = 0`
-replaced by popped `yCur = 1` with `(qNew, vNew) = (1, 1)` (exercising
-`MirrorSub3InnerMetaPre.active` since `3 ≤ 3`). The `level = 2` no-mirror inner branch and the
+nonempty waiting list holding `(1, 2)`, and a 1-slot inner `StorageTable` at `sub3BaseOff = 8192`
+holding `kOld = 0` replaced by popped `yCur = 1` with `(qNew, vNew) = (1, 1)` (exercising the
+`¬ level < 3` branch of `BuildNodeInnerEnvPre`). The `level = 2` inner branch and the
 leaf branch (`level = depth`, requiring `MinimapReplacePre`) remain witnessed conditionally on
 `TreeMemRep` in the canonical `ValidRegime` example below. -/
 private example :
@@ -1388,9 +1384,9 @@ private example :
   have hfr0 : 0 + packedWords 10000 1 64 ≤ 200 := by decide
   obtain ⟨s₂, wl₁, hne, _, hfr₂, hwf₂, hrep₂, hpop, hfm₂, hbw⟩ := sample_node_wait_state
   obtain ⟨hbw_pre, hbw_res⟩ := hbw 4 (Or.inr rfl)
-  obtain ⟨_, _, _, hpost, hwf₃⟩ := framedTriple_iff_realization.mp
-    ((waitPop_framedTriple (w := 64) (totalBits := 10000) (e := we) rfl hwf₂ hrep₂
-      (by decide) (hfr0.trans_eq hfr₂.symm) hne).wellFormed hwf₂)
+  obtain ⟨_, _, _, hpost⟩ := framedTriple_iff_realization.mp
+    (waitPop_framedTriple (w := 64) (totalBits := 10000) (e := we) rfl hwf₂ hrep₂
+      (by decide) (hfr0.trans_eq hfr₂.symm) hne)
   rw [hpop] at hpost
   obtain ⟨hfr_p, hout, _, hfm_p⟩ := hpost
   let s₃ := (Memory.spec 0).clientState s₂ (waitPopGenProg we)
@@ -1403,22 +1399,12 @@ private example :
       Or.inl (by decide), by decide, by decide⟩ : InnerTableRep ie 2 2 tbl sampleNodeMem).congr
       (hfm₃ _ _ (Or.inr (by decide))) fun o wd ho _ =>
         hfm₃ o wd (Or.inr (Nat.le_trans (by decide : 8000 + 18 ≤ 8256) ho))
-  have hnew : (⟨1, by decide⟩ : Fin (2 ^ 2)) ∉ tbl.tableMeta.dom.erase ⟨0, by decide⟩ := fun hm =>
-    let ⟨_, hi⟩ := (tbl.tableMeta.mem_dom_iff _).mp (Finset.mem_of_mem_erase hm)
-    absurd (congrArg Fin.val (Option.some.inj hi)) (show (0 : ℕ) ≠ 1 by decide)
-  obtain ⟨_, _, _, hfr_r, _, hfm₄⟩ := framedTriple_iff_realization.mp
-    (innerReplace_framedTriple (w := 64) (totalBits := 10000) (e := ie) (tbl := tbl) rfl hwf₃ hrep₃
-      (by decide) (by decide) (hfr0.trans_eq hfr₃.symm) ⟨0, by decide⟩ ⟨1, by decide⟩
-      ⟨1, by decide⟩ ⟨1, by decide⟩ ((tbl.tableMeta.mem_dom_iff _).mpr ⟨0, rfl⟩) hnew)
-  have hfr₄ := hfr_r.trans hfr₃
-  have hfr₄' := hfr0.trans_eq hfr₄.symm
   have hd₃ := sample_desc_congr (ℓ := 3) (by decide) fun o wd ho => hfm₃ o wd (Or.inl ho)
-  have hd₄ := (sample_desc_congr (ℓ := 3) (by decide) fun o wd ho => hfm₄ o wd
-    (Or.inl (Nat.le_trans ho (by decide))) (Or.inl (Nat.le_trans ho (by decide)))).trans hd₃
   obtain ⟨_, _, hld⟩ := readLevelDesc_state_and_cost ⟨0, 0, 64, 64, 3⟩ s₃
-  obtain ⟨_, _, hbi⟩ := buildNodeInnerEnv_state_and_cost ⟨0, 64, 0, 64, 8256, 1⟩ 3 0 s₃
+  obtain ⟨_, _, hbi⟩ :=
+    buildNodeInnerEnv_state_and_cost ⟨0, 64, 0, 64, 8256, 1⟩ ⟨8192, 6, 0⟩ 3 0 s₃
   have hie : (Memory.spec 0).clientResult s₃
-      (buildNodeInnerEnvGenProg ((⟨0, 64, 0, 64, 8256, 1⟩, 3), 0)) = ie := by
+      (buildNodeInnerEnvGenProg (((⟨0, 64, 0, 64, 8256, 1⟩, ⟨8192, 6, 0⟩), 3), 0)) = ie := by
     rw [hbi, hld, hd₃]
     rfl
   refine ⟨s₂, hwf₂, by decide, by decide, hbw_pre, ?_, fun _ => ?_,
@@ -1428,20 +1414,14 @@ private example :
     exact ⟨10000, wl₁, rfl, hne, hrep₂, by decide, by decide, hfr0.trans_eq hfr₂.symm⟩
   · dsimp only
     rw [hbw_res, hout]
-    dsimp only [sampleNodeEnv]
+    dsimp only [sampleNodeEnv, sub3ParamsOfSub]
     rw [hie]
     refine ⟨⟨sample_loc_pre (by decide) hfr₃, ?_⟩,
       ⟨10000, tbl.tableMeta, rfl, by decide, by decide, hrep₃.metaRep, by decide, by decide,
-        by decide, by decide, by decide, hfr0.trans_eq hfr₃.symm⟩,
-      ⟨by decide, by decide, by decide, fun _ => ?_⟩⟩
-    · dsimp only
-      rw [hld, hd₃]
-      decide
-    · dsimp only
-      rw [hd₄]
-      exact ⟨sample_loc_pre (by decide) hfr₄, by decide, by decide, by decide, by decide,
-        by decide, by decide, ⟨10000, rfl, by decide, by decide, by decide, hfr₄'⟩,
-        ⟨10000, rfl, by decide, by decide, by decide, hfr₄'⟩⟩
+        by decide, by decide, by decide, hfr0.trans_eq hfr₃.symm⟩⟩
+    dsimp only
+    rw [hld, hd₃]
+    decide
 
 /-- Canonical `ValidRegime` (`4 ≤ depth`) `Memory.Prog`-level witness (not a compiled native run).
 Unconditionally instantiates `workPathBitOff_bounds`, `writeWorkPathField_spec` (writing `1` to slot

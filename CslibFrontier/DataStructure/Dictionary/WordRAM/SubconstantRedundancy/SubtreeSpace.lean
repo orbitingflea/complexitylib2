@@ -283,13 +283,11 @@ theorem innerTableRep_core_iff {w fr base ℓ : ℕ}
         readBitsAt sb ie.metaBitOff (innerMetaBits ie) w mem := by
     have hle : nodeInnerMetaBits P ℓ ≤ w :=
       (Nat.mul_le_mul_right _ (by omega : P.tableCap ℓ ≤ 2 * P.tableCap ℓ)).trans hmw
-    dsimp only [v, r]
+    obtain ⟨hmoff, hmlen⟩ := nodeSpan_inner_nodeMeta_eq h .seeds w sb hlt u.val
+    dsimp only [v, r, P] at hle ⊢
     rw [readBitsAt_packWords _ hle, readBits_core_span h _
       (nodeSpanWith_fit h (Or.inl rfl) h2 hlt.le u.isLt .nodeMeta)
-      (off := 0) (by simp only [nodeSpanWith, ite_eq_left hlt, Nat.zero_add, P, le_refl])
-      hle hfr mem]
-    simp only [nodeSpanWith, ite_eq_left hlt, ie, nodeInnerTableEnv, metaBaseOffOf, Nat.add_zero,
-      Nat.add_assoc]
+      ((Nat.zero_add _).trans hmlen.symm).le hle hfr mem, Nat.add_zero, hmoff]
     rfl
   have hpay_rd {off k : ℕ} (hle : off + k ≤ P.tableCap ℓ * (qb + vb)) (hkw : k ≤ w) :
       (v .payload).readBits off k = readBitsAt sb (ie.payloadBitOff + off) k w mem := by
@@ -1063,7 +1061,7 @@ private theorem sub3_node_core_eq {w fr base j : ℕ}
       extractNodeSeed P j sb nOff P.cap w mem ∧
     (j < P.depth → ∀ tm : StorageTableMeta (P.idBits j) (P.tableCap j),
       InnerTableMetaRep ⟨w, 0, 0, 0, P.tableCap j, P.idBits j, 0, 0⟩ tm
-          (((nodeSpanWith h .seeds j u.val .sub3Meta).get r).packWords w) ↔
+          (((nodeSpanWith h .seeds j u.val .nodeMeta).get r).packWords w) ↔
         InnerTableMetaRep ⟨w, sb, nOff + P.nodeHashSeedBits j, 0, P.tableCap j, P.idBits j, 0, 0⟩
           tm mem) ∧
     (j = P.depth →
@@ -1071,9 +1069,8 @@ private theorem sub3_node_core_eq {w fr base j : ℕ}
         readBitsAt sb (nOff + P.nodeHashSeedBits j) (leafSubBitsOf P) w mem) := by
   intro P sb r cb nOff
   have hfit := nodeSpanWith_fit h (Or.inl rfl) (Nat.le_of_succ_le h3j) hjd u.isLt
-  have hnb_w : sub3NodeBits P (leafSubBitsOf P) j ≤ w := (Nat.le_add_left _ _).trans
-    ((sub3RelOff_add_node_le_total P (leafSubBitsOf P) h3j hjd
-      (Nat.mod_lt u.val (Nat.two_pow_pos cb))).trans hlen)
+  have hnb_w : sub3NodeBits P (leafSubBitsOf P) j ≤ w :=
+    (sub3_node_bounds P h3j hjd u).1.trans hlen
   have hns_w : P.nodeHashSeedBits j ≤ w := (Nat.le_add_right _ _).trans hnb_w
   refine ⟨?_, fun hlt tm => ?_, fun hjeq => ?_⟩
   · refine extractNodeSeed_congr_of_slice (off₁ := 0) (off₂ := nOff) (relOff := 0)
@@ -1086,16 +1083,15 @@ private theorem sub3_node_core_eq {w fr base j : ℕ}
   · have hnb : sub3NodeBits P (leafSubBitsOf P) j = P.nodeHashSeedBits j + nodeInnerMetaBits P j :=
       congrArg (P.nodeHashSeedBits j + ·) (ite_eq_left hlt)
     have hmw : nodeInnerMetaBits P j ≤ w := (Nat.le_add_left _ _).trans (hnb.symm.le.trans hnb_w)
+    obtain ⟨hmoff, hmlen⟩ := nodeSpan_inner_nodeMeta_eq h .seeds w sb hlt u.val
     have hm_rd : readBitsAt 0 0 (nodeInnerMetaBits P j) w
-          (((nodeSpanWith h .seeds j u.val .sub3Meta).get r).packWords w) =
+          (((nodeSpanWith h .seeds j u.val .nodeMeta).get r).packWords w) =
         readBitsAt sb (nOff + P.nodeHashSeedBits j) (nodeInnerMetaBits P j) w mem := by
-      dsimp only [r, sb, nOff, cb, P] at hmw hlt ⊢
-      rw [readBitsAt_packWords _ hmw, readBits_core_span h _ (hfit .sub3Meta) (off := 0)
-        (by simp only [nodeSpanWith, ite_eq_left (And.intro h3j hlt), Nat.zero_add, le_refl])
-        hmw hfr mem]
-      simp only [nodeSpanWith, ite_eq_left (And.intro h3j hlt), sub3NodeOff, Nat.add_zero,
-        Nat.add_assoc]
-      rfl
+      dsimp only [r, sb, nOff, cb, P] at hmw hmoff ⊢
+      rw [readBitsAt_packWords _ hmw, readBits_core_span h _ (hfit .nodeMeta)
+        ((Nat.zero_add _).trans hmlen.symm).le hmw hfr mem, Nat.add_zero, hmoff]
+      dsimp only [nodeInnerTableEnv]
+      rw [ite_eq_right (Nat.not_lt.mpr h3j)]
     let e0 : InnerTableEnv := ⟨w, 0, 0, 0, P.tableCap j, P.idBits j, 0, 0⟩
     let e1 : InnerTableEnv :=
       ⟨w, sb, nOff + P.nodeHashSeedBits j, 0, P.tableCap j, P.idBits j, 0, 0⟩
@@ -1128,7 +1124,7 @@ private theorem sub3Matches_core_iff {w fr base : ℕ}
           (((nodeSpanWith h .seeds j u.val .sub3Seed).get r).packWords w) ∧
         InnerTableMetaRep ⟨w, 0, 0, 0, P.tableCap j, P.idBits j, 0, 0⟩
           (st.inner j (Nat.le_of_succ_le h3j) hlt u).table.tableMeta
-          (((nodeSpanWith h .seeds j u.val .sub3Meta).get r).packWords w)) ∧
+          (((nodeSpanWith h .seeds j u.val .nodeMeta).get r).packWords w)) ∧
     (∀ u : Fin (P.numNodes P.depth),
       (st.leaves u).leafMeta.seed = extractNodeSeed P P.depth 0 0 P.cap w
           (((nodeSpanWith h .seeds P.depth u.val .sub3Seed).get r).packWords w) ∧
@@ -1254,7 +1250,6 @@ private theorem treeStoreRep_of_treeMemRep {w fr base padCard : ℕ}
           (seed_span_core_eq h hU hfr hlt.le v.isLt mem).symm),
       hmt, hqw, hvw, hq, hv,
       fun h3j => ((hs3 (h3j.trans hlt.le)).1 j h3j hlt v).1,
-      fun h3j => ((hs3 (h3j.trans hlt.le)).1 j h3j hlt v).2,
       (waitRep_core_iff h h2j hlt.le v hfr _ mem).mp
         (st.nodeWait_inner h2j hlt hlt.le v ▸ hm.waitRep j h2j hlt.le v)⟩
   · obtain ⟨hwf, hsb, hsp, hsl⟩ :=
@@ -1315,7 +1310,7 @@ private theorem treeMemRep_of_treeStoreRep {w fr base padCard : ℕ}
   · obtain ⟨-, hlen, -⟩ := t6 h3
     exact (sub3Matches_core_iff h hfr st mem h3).mpr ⟨hlen,
       fun j h3j hlt u => ⟨(hin j (Nat.le_of_succ_le h3j) hlt u).sub3Seed_eq h3j,
-        (hin j (Nat.le_of_succ_le h3j) hlt u).sub3MetaRep h3j⟩,
+        (hin j (Nat.le_of_succ_le h3j) hlt u).metaRep⟩,
       fun u => ⟨(hlf u).sub3Seed_eq h3, (hlf u).sub_eq⟩⟩
   · rcases lt_or_eq_of_le hℓ with hlt | rfl
     · rw [st.nodeWait_inner h2 hlt hℓ u]

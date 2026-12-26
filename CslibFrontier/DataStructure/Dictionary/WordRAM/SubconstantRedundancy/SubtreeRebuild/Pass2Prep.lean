@@ -14,6 +14,7 @@ import CslibFrontier.Computability.WordRAM.Realization.FramedLoop
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.LeafSort.PairRadix
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.Ops.Ready
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.SubtreeRebuild.Base
+import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.UpdateOps.Frame
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.ValPerm.NextPrevMerge
 import CslibFrontier.DataStructure.Dictionary.WordRAM.SubconstantRedundancy.ValPerm.TwoPass
 import CslibFrontier.Tactic.StrideOmega
