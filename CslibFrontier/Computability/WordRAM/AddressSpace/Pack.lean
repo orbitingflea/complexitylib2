@@ -8,6 +8,7 @@ module
 -- upstream: candidate
 
 public import CslibFrontier.Computability.WordRAM.AddressSpace.Call
+import CslibFrontier.Computability.WordRAM.AddressSpace.CodeMacro.Structured
 import CslibFrontier.Computability.WordRAM.AddressSpace.Resize
 import CslibFrontier.Foundations.Data.Fin.Fold
 import CslibFrontier.Tactic.Fits
@@ -30,15 +31,21 @@ registers and dilation stays constant at `c = 3` (independent of `k`).
 `packPrologue` takes `3 * k` instructions (empty at `k = 0`, valid at `w = 0`; `3` at `k = 1`) and
 is proved from `Data.init st₂` inside `packWithHeaderWrappedSim` to load `rBase i`, `rLen i`, and
 `rTail` while preserving callee zeros. `packWithHeaderWrappedSim` yields `cPre = 3 * k`, `c = 3`,
-`q = 0`, `cHalt = 1`, and `StepSimCore.IsSingleRand`. For `k = 1`, `packInitPrefix` runs a
+`q = 0`, `cHalt = 1`, and `StepSimCore.IsSingleRand`. For a runtime base offset `b0` held in an
+external register `rBase0 ∉ Set.range regs.slot` (keeping `PackRegs` at `r_c + 2 * k + 2`
+registers), `packWithHeaderAt` loads the header from `[b0, b0 + k)` in `2 + 4 * k` instructions
+(valid at `k = 0` and `w = 0`), preserves callee input registers, registers outside
+`Set.range regs.slot`, and every host cell in `[0, b0)`, and lifts structured `CodeExecPeak` in at
+most `2 + 4 * k + 3 * T` steps. For `k = 1`, `packInitPrefix` runs a
 `Unit`-port builder on `[1, frontier)` in `ResizeMode.full` or `ResizeMode.fixed` in at most
 `3 * T_pre + (if rm = .full then 6 else 5)` steps. Port-indexed declarations are
 universe-polymorphic in `ι : Type*`. Original library infrastructure; no cited theorem.
 
 ## Main definitions
 
-* `packOffset`, `HasPackHeader`, `packBank`, `packBank_frontier`, `dropBank_packBank`: cumulative
-  offset, header predicate, and `prependBank`-based packing (with `@[simp]` frontier/drop lemmas).
+* `packOffset`, `HasPackHeader`, `HasPackHeaderAt`, `packBank`, `packBank_frontier`,
+  `dropBank_packBank`: cumulative offset, header predicates at `0` and at runtime base `b0`, and
+  `prependBank`-based packing (with `@[simp]` frontier/drop lemmas).
 * `PackRegs`, `PackRegs.regMap`, `PackRegs.rBase`, `PackRegs.rLen`, `PackRegs.rTail`,
   `PackRegs.rTmp`, `PackRegs.regMap_inj`, `PackRegs.Loaded`: injective `r_c + 2 * k + 2` register
   layout, slot projections, and loaded-offset predicate.
@@ -47,6 +54,8 @@ universe-polymorphic in `ι : Type*`. Original library infrastructure; no cited 
 * `packPrologue`, `packPrologue_size`, `packWithHeader`: `3 * k`-step prologue (`@[simp]` size) and
   wrapped structured call.
 * `PackExitRel`, `packWithHeaderWrappedSim`: exit-store relation and computable `WrappedSim`.
+* `packDecodeAt`, `PackExitRelAt`, `packWithHeaderAt`: runtime-base state decoder, exit-store
+  relation with `[0, b0)` frame, and `2 + 4 * k`-step-prologue wrapped structured call.
 * `packInitPrefix`: single-prefix (`k = 1`) initialization code.
 
 ## Main results
@@ -58,6 +67,8 @@ universe-polymorphic in `ι : Type*`. Original library infrastructure; no cited 
   `packAdapters_entry`: validity, `¬ReadsWidth`, `maxSteps ≤ 3`, headroom, frontier/exit, entry.
 * `packWithHeader_not_readsWidth`, `packWithHeader_isSingleRand`, `PackExitRel.dropBank_eq`,
   `PackExitRel.host_eq_packBank`: `¬ReadsWidth`, single-`rand`, and bounded-store exit identities.
+* `packWithHeaderAt_not_readsWidth`, `packWithHeaderAt_execPeak`: `¬ReadsWidth` and structured
+  `CodeExecPeak` soundness for `packWithHeaderAt`.
 * `packInitPrefix_not_readsWidth`, `packInitPrefix_detReach`: `¬ReadsWidth` and
   zero-suffix-preserving `DetReach` specification for `packInitPrefix`.
 -/
@@ -83,6 +94,11 @@ header at `[0, k)`. Indices `j > k` clamp to `packOffset L k`. -/
 /-- `b` stores the `k`-word length header `L` at `[0, k)` and has frontier `≥ packOffset L k`. -/
 @[expose] def HasPackHeader {k : ℕ} (L : Fin k → ℕ) (b : AddressSpace) : Prop :=
   packOffset L k ≤ b.frontier ∧ ∀ i : Fin k, b.mem i.val = L i
+
+/-- `b` stores the `k`-word length header `L` at `[b0, b0 + k)` and has frontier
+`≥ b0 + packOffset L k`. -/
+@[expose] def HasPackHeaderAt {k : ℕ} (b0 : ℕ) (L : Fin k → ℕ) (b : AddressSpace) : Prop :=
+  b0 + packOffset L k ≤ b.frontier ∧ ∀ i : Fin k, b.mem (b0 + i.val) = L i
 
 /-- Pack `k` prefix banks `pre` and `tail` (width `tail.width`): cell `i < k` stores
 `(pre i).frontier`, `[packOffset L i, packOffset L i + (pre i).frontier)` stores live cells of
@@ -115,6 +131,10 @@ private theorem packOffset_mono {k : ℕ} (L : Fin k → ℕ) {i j : ℕ} (h : i
 private theorem packOffset_add_le {k : ℕ} (L : Fin k → ℕ) (i : Fin k) {m : ℕ} (hm : i.val < m) :
     packOffset L i.val + L i ≤ packOffset L m :=
   (packOffset_succ_fin L i).symm.trans_le (packOffset_mono L hm)
+
+private theorem packOffset_shift_le {k : ℕ} (b0 : ℕ) (L : Fin k → ℕ) (i : Fin k) {m : ℕ}
+    (hm : i.val < m) : b0 + packOffset L i.val + L i ≤ b0 + packOffset L m :=
+  (Nat.add_assoc ..).trans_le (Nat.add_le_add_left (packOffset_add_le L i hm) b0)
 
 private theorem packOffset_cases {k : ℕ} (L : Fin k → ℕ) {a : ℕ} : ∀ {m}, m ≤ k →
     a < packOffset L m → a < k ∨ ∃ i : Fin k, packOffset L i.val ≤ a ∧ a < packOffset L i.val + L i
@@ -253,6 +273,15 @@ structure Loaded (L : Fin k → ℕ) (rv : Fin r_p → ℕ) : Prop where
   /-- The suffix-base register holds `packOffset L k`. -/
   tail : rv regs.rTail = packOffset L k
 
+private structure LoadedAt (b0 : ℕ) (L : Fin k → ℕ) (rv : Fin r_p → ℕ) : Prop where
+  base : ∀ i : Fin k, rv (regs.rBase i) = b0 + packOffset L i.val
+  len : ∀ i : Fin k, rv (regs.rLen i) = L i
+  tail : rv regs.rTail = b0 + packOffset L k
+
+private theorem Loaded.toAtZero {regs : PackRegs k r_c r_p} {L : Fin k → ℕ} {rv : Fin r_p → ℕ}
+    (h : regs.Loaded L rv) : regs.LoadedAt 0 L rv :=
+  ⟨fun i => (h.base i).trans (Nat.zero_add _).symm, h.len, h.tail.trans (Nat.zero_add _).symm⟩
+
 end PackRegs
 
 /-! ## Adapter family and prologue-less lowering -/
@@ -348,10 +377,8 @@ variable (tHost : ι) (sf : AddressSpaceSig (Fin k)) (hfix : ∀ j, sf j ≤ .re
 @[expose] def packBody (code : Code (Sum.elim sf σ) B r_c) : Code σ B r_p :=
   (adapterMacro (packAdapters tHost sf hfix hhost φ regs other) regs.regMap).compileCode code
 
-/-- `packAdapters` is valid for a loaded layout `L` when each `other i hi` targets `i`, uses scratch
-at most `regs.rTmp`, and keeps `paramRegs` disjoint from `Set.range regs.regMap` and `regs.rTmp`. -/
-theorem packAdapters_valid {L : Fin k → ℕ} {initRegs : Fin r_p → ℕ}
-    (hld : regs.Loaded L initRegs) (hoth_tgt : ∀ i hi, (other i hi).target = i)
+private theorem packAdapters_valid_at {b0 : ℕ} {L : Fin k → ℕ} {initRegs : Fin r_p → ℕ}
+    (hld : regs.LoadedAt b0 L initRegs) (hoth_tgt : ∀ i hi, (other i hi).target = i)
     (hoth_scr : ∀ i hi {r}, r ∈ (other i hi).scratch → r = regs.rTmp)
     (hoth_par : ∀ i hi {r}, r ∈ (other i hi).paramRegs →
       r ∉ Set.range regs.regMap ∧ r ≠ regs.rTmp) :
@@ -378,18 +405,28 @@ theorem packAdapters_valid {L : Fin k → ℕ} {initRegs : Fin r_p → ℕ}
     rintro ⟨hp, hq⟩
     simp only [ad, packAdapters, ↓reduceDIte, fixedSlice, tailSlice, hld.base, hld.len,
       hld.tail] at hp hq
-    exact Nat.not_le_of_lt (hp.2.trans_le (packOffset_add_le L j j.isLt)) hq
+    exact Nat.not_le_of_lt (hp.2.trans_le (packOffset_shift_le b0 L j j.isLt)) hq
   refine ⟨regs.regMap_inj, fun p _ => hscr p (regs.slot_ne (by omega)),
     fun p c hr => (hpar p hr).1 ⟨c, rfl⟩, fun p q _ hr => hscr q (hpar p hr).2,
     fun p q hpq _ ht idx ⟨hp, hq⟩ => ?_⟩
   rcases p with j₁ | i <;> rcases q with j₂ | j
   · simp only [packAdapters, fixedSlice, hld.base, hld.len] at hp hq
     rcases Nat.lt_or_gt_of_ne (fun h => hpq (congrArg Sum.inl (Fin.ext h))) with hlt | hlt
-    · exact Nat.not_le_of_lt (hp.2.trans_le (packOffset_add_le L j₁ hlt)) hq.1
-    · exact Nat.not_le_of_lt (hq.2.trans_le (packOffset_add_le L j₂ hlt)) hp.1
+    · exact Nat.not_le_of_lt (hp.2.trans_le (packOffset_shift_le b0 L j₁ hlt)) hq.1
+    · exact Nat.not_le_of_lt (hq.2.trans_le (packOffset_shift_le b0 L j₂ hlt)) hp.1
   · exact hns j₁ j idx ht ⟨hp, hq⟩
   · exact hns j₂ i idx ht.symm ⟨hq, hp⟩
   · exact hpq (congrArg Sum.inr ((htgt (.inr i)).symm.trans (ht.trans (htgt (.inr j)))))
+
+/-- `packAdapters` is valid for a loaded layout `L` when each `other i hi` targets `i`, uses scratch
+at most `regs.rTmp`, and keeps `paramRegs` disjoint from `Set.range regs.regMap` and `regs.rTmp`. -/
+theorem packAdapters_valid {L : Fin k → ℕ} {initRegs : Fin r_p → ℕ}
+    (hld : regs.Loaded L initRegs) (hoth_tgt : ∀ i hi, (other i hi).target = i)
+    (hoth_scr : ∀ i hi {r}, r ∈ (other i hi).scratch → r = regs.rTmp)
+    (hoth_par : ∀ i hi {r}, r ∈ (other i hi).paramRegs →
+      r ∉ Set.range regs.regMap ∧ r ≠ regs.rTmp) :
+    AdaptersValid (packAdapters tHost sf hfix hhost φ regs other) regs.regMap initRegs :=
+  packAdapters_valid_at tHost sf hfix hhost φ regs other hld.toAtZero hoth_tgt hoth_scr hoth_par
 
 /-- `packBody` preserves `¬ReadsWidth` when each non-host adapter satisfies `NotReadsWidth`. -/
 theorem packBody_not_readsWidth (hoth : ∀ i hi, (other i hi).NotReadsWidth)
@@ -404,16 +441,24 @@ theorem packAdapters_maxSteps (hoth : ∀ i hi, (other i hi).maxSteps ≤ 3) (p 
     (packAdapters tHost sf hfix hhost φ regs other p).maxSteps ≤ 3 :=
   packAdapters_cases (fun _ a => a.maxSteps ≤ 3) (fun _ => le_rfl) le_rfl hoth p
 
+private theorem packAdapters_headroom_at {w b0 : ℕ} {L : Fin k → ℕ} {initRegs : Fin r_p → ℕ}
+    (hld : regs.LoadedAt b0 L initRegs) {pk : Fin k ⊕ ι → ℕ}
+    (hfit : Fits w (b0 + packOffset L k + pk (.inr tHost)))
+    (hoth : ∀ i hi, (other i hi).headroom w initRegs (pk (.inr i))) (p : Fin k ⊕ ι) :
+    (packAdapters tHost sf hfix hhost φ regs other p).headroom w initRegs (pk p) :=
+  packAdapters_cases (fun p a => a.headroom w initRegs (pk p))
+    (fun j => Or.inr ((congrArg₂ (· + ·) (hld.base j) (hld.len j)).trans_le
+      ((packOffset_shift_le b0 L j j.isLt).trans ((Nat.le_add_right _ _).trans hfit.le))))
+    (by simpa only [tailSlice, hld.tail] using hfit) hoth p
+
 /-- Headroom for `packAdapters` from `Fits w (packOffset L k + pk (.inr tHost))` and `other`. -/
 theorem packAdapters_headroom {w : ℕ} {L : Fin k → ℕ} {initRegs : Fin r_p → ℕ}
     (hld : regs.Loaded L initRegs) {pk : Fin k ⊕ ι → ℕ}
     (hfit : Fits w (packOffset L k + pk (.inr tHost)))
     (hoth : ∀ i hi, (other i hi).headroom w initRegs (pk (.inr i))) (p : Fin k ⊕ ι) :
     (packAdapters tHost sf hfix hhost φ regs other p).headroom w initRegs (pk p) :=
-  packAdapters_cases (fun p a => a.headroom w initRegs (pk p))
-    (fun j => Or.inr ((congrArg₂ (· + ·) (hld.base j) (hld.len j)).trans_le
-      ((packOffset_add_le L j j.isLt).trans ((Nat.le_add_right _ _).trans hfit.le))))
-    (by simpa only [tailSlice, hld.tail] using hfit) hoth p
+  packAdapters_headroom_at tHost sf hfix hhost φ regs other hld.toAtZero
+    (by rwa [Nat.zero_add]) hoth p
 
 /-- An `AdapterRel` over `packAdapters` bounds the backing host frontier by
 `b + (u₁.addressSpaces (.inr tHost)).frontier` where `b = x₀.regs regs.rTail`. -/
@@ -425,6 +470,58 @@ theorem packAdapters_host_frontier_le {b : ℕ} {x₀ u₂ : Data ι r_p} {u₁ 
   (tailSlice_rel_facts (ad := packAdapters tHost sf hfix hhost φ regs other) (p := Sum.inr tHost)
     (t := tHost) (hcompat := le_rfl) (φ := φ) (rB := regs.rTail) (rTmp := regs.rTmp)
     (hbt := regs.slot_ne (by omega)) (dite_eq_left rfl) hv hT hrel).fr_le
+
+private theorem packAdapters_host_exit_at {b0 : ℕ} {L : Fin k → ℕ} {x₀ y₂ : Data ι r_p}
+    {y₁ : Data (Fin k ⊕ ι) r_c} (hld : regs.LoadedAt b0 L x₀.regs)
+    (hv : AdaptersValid (packAdapters tHost sf hfix hhost φ regs other) regs.regMap x₀.regs)
+    (hoth_tgt : ∀ i hi, (other i hi).target = i)
+    (hhdr : HasPackHeaderAt b0 L (x₀.addressSpaces tHost))
+    (hrel : AdapterRel (packAdapters tHost sf hfix hhost φ regs other) regs.regMap x₀ y₁ y₂) :
+    HasPackHeaderAt b0 L (y₂.addressSpaces tHost) ∧
+      (∀ a < b0, (y₂.addressSpaces tHost).mem a = (x₀.addressSpaces tHost).mem a) ∧
+      (∀ j : Fin k, (y₂.addressSpaces tHost).slice (b0 + packOffset L j.val) (L j) =
+        y₁.addressSpaces (.inl j)) ∧
+      (∀ j : Fin k, sf j = .readOnly →
+        (y₂.addressSpaces tHost).slice (b0 + packOffset L j.val) (L j) =
+          (x₀.addressSpaces tHost).slice (b0 + packOffset L j.val) (L j)) ∧
+      (y₂.addressSpaces tHost).slice (b0 + packOffset L k)
+        ((y₂.addressSpaces tHost).frontier - (b0 + packOffset L k)) =
+        y₁.addressSpaces (.inr tHost) := by
+  have htf := tailSlice_rel_facts (ad := packAdapters tHost sf hfix hhost φ regs other)
+    (p := Sum.inr tHost) (t := tHost) (hcompat := le_rfl) (φ := φ) (rB := regs.rTail)
+    (rTmp := regs.rTmp) (hbt := regs.slot_ne (by omega)) (dite_eq_left rfl) hv hld.tail hrel
+  have hbelow (a : ℕ) (ha : a < b0 + k) :
+      (y₂.addressSpaces tHost).mem a = (x₀.addressSpaces tHost).mem a :=
+    hrel.frame.unowned_mem_eq tHost a fun p _ =>
+      packAdapters_cases (fun _ ad => ad.target = tHost → ¬ad.owns x₀.regs a)
+        (fun j' _ ho => Nat.not_le_of_lt
+          (ha.trans_le (Nat.add_le_add_left (packOffset_mono L (Nat.zero_le j'.val)) b0))
+          (hld.base j' ▸ ho.1))
+        (fun _ ho => Nat.not_le_of_lt
+          (ha.trans_le (Nat.add_le_add_left (packOffset_mono L (Nat.zero_le k)) b0))
+          (hld.tail ▸ ho))
+        (fun i hi ht _ => hi ((hoth_tgt i hi).symm.trans ht)) p
+  refine ⟨⟨htf.le_fr, fun j => (hbelow _ (Nat.add_lt_add_left j.isLt b0)).trans (hhdr.2 j)⟩,
+    fun a ha => hbelow a (Nat.lt_of_lt_of_le ha (Nat.le_add_right b0 k)),
+    fun j => ?_, fun j hro => ?_, htf.slice_eq⟩
+  · have hyB := (hrel.frame.param_regs_eq hv (.inl j) (Set.mem_insert _ _)).trans (hld.base j)
+    have hyL :=
+      (hrel.frame.param_regs_eq hv (.inl j) (Set.mem_insert_of_mem _ rfl)).trans (hld.len j)
+    simpa only [packAdapters, fixedSlice, hyB, hyL] using hrel.views_eq (.inl j)
+  · have hle := packOffset_add_le L j j.isLt
+    have ⟨h0, h1⟩ := And.intro hhdr.1 htf.le_fr
+    refine AddressSpace.ext (hrel.frame.width_eq tHost)
+      ((Nat.min_eq_left (by omega)).trans (Nat.min_eq_left (by omega)).symm) (funext fun u => ?_)
+    by_cases hu : u < L j
+    · refine (ite_eq_left ⟨hu, by omega⟩).trans
+        (Eq.trans ?_ (ite_eq_left ⟨hu, by omega⟩).symm)
+      refine hrel.frame.unowned_mem_eq tHost (b0 + packOffset L j.val + u) fun p hw ht hown => ?_
+      rcases eq_or_ne p (.inl j) with rfl | hne
+      · simp only [Sum.elim_inl, hro, AddressSpaceMode.canWrite, Bool.false_eq_true] at hw
+      · exact hv.region_disjoint p (.inl j) hne hw ht _ ⟨hown,
+          (hld.base j).trans_le (Nat.le_add_right _ _),
+          (Nat.add_lt_add_left hu _).trans_eq (congrArg₂ (· + ·) (hld.base j) (hld.len j)).symm⟩
+    · exact (ite_eq_right fun h => hu h.1).trans (ite_eq_right fun h => hu h.1).symm
 
 /-- An `AdapterRel` over `packAdapters` preserves the `k`-word header on `tHost`, exposes every
 prefix slice and the suffix slice, and keeps every `.readOnly` prefix slice unchanged. -/
@@ -441,36 +538,32 @@ theorem packAdapters_host_exit {L : Fin k → ℕ} {x₀ y₂ : Data ι r_p} {y�
           (x₀.addressSpaces tHost).slice (packOffset L j.val) (L j)) ∧
       (y₂.addressSpaces tHost).slice (packOffset L k)
         ((y₂.addressSpaces tHost).frontier - packOffset L k) = y₁.addressSpaces (.inr tHost) := by
-  have htf := tailSlice_rel_facts (ad := packAdapters tHost sf hfix hhost φ regs other)
-    (p := Sum.inr tHost) (t := tHost) (hcompat := le_rfl) (φ := φ) (rB := regs.rTail)
-    (rTmp := regs.rTmp) (hbt := regs.slot_ne (by omega)) (dite_eq_left rfl) hv hld.tail hrel
-  have hmem (j : Fin k) : (y₂.addressSpaces tHost).mem j.val = L j :=
-    (hrel.frame.unowned_mem_eq tHost j.val fun p _ =>
-      packAdapters_cases (fun _ a => a.target = tHost → ¬a.owns x₀.regs j.val)
-        (fun j' _ ho => Nat.not_le_of_lt
-          (j.isLt.trans_le (packOffset_mono L (Nat.zero_le j'.val))) (hld.base j' ▸ ho.1))
-        (fun _ ho => Nat.not_le_of_lt
-          (j.isLt.trans_le (packOffset_mono L (Nat.zero_le k))) (hld.tail ▸ ho))
-        (fun i hi ht _ => hi ((hoth_tgt i hi).symm.trans ht)) p).trans (hhdr.2 j)
-  refine ⟨⟨htf.le_fr, hmem⟩, fun j => ?_, fun j hro => ?_, htf.slice_eq⟩
-  · have hyB := (hrel.frame.param_regs_eq hv (.inl j) (Set.mem_insert _ _)).trans (hld.base j)
-    have hyL :=
-      (hrel.frame.param_regs_eq hv (.inl j) (Set.mem_insert_of_mem _ rfl)).trans (hld.len j)
-    simpa only [packAdapters, fixedSlice, hyB, hyL] using hrel.views_eq (.inl j)
-  · have hle := packOffset_add_le L j j.isLt
-    have ⟨h0, h1⟩ := And.intro hhdr.1 htf.le_fr
-    refine AddressSpace.ext (hrel.frame.width_eq tHost)
-      ((Nat.min_eq_left (by omega)).trans (Nat.min_eq_left (by omega)).symm) (funext fun u => ?_)
-    by_cases hu : u < L j
-    · refine (ite_eq_left ⟨hu, by omega⟩).trans
-        (Eq.trans ?_ (ite_eq_left ⟨hu, by omega⟩).symm)
-      refine hrel.frame.unowned_mem_eq tHost (packOffset L j.val + u) fun p hw ht hown => ?_
-      rcases eq_or_ne p (.inl j) with rfl | hne
-      · simp only [Sum.elim_inl, hro, AddressSpaceMode.canWrite, Bool.false_eq_true] at hw
-      · exact hv.region_disjoint p (.inl j) hne hw ht _ ⟨hown,
-          (hld.base j).trans_le (Nat.le_add_right _ _),
-          (Nat.add_lt_add_left hu _).trans_eq (congrArg₂ (· + ·) (hld.base j) (hld.len j)).symm⟩
-    · exact (ite_eq_right fun h => hu h.1).trans (ite_eq_right fun h => hu h.1).symm
+  obtain ⟨hh, _, hpre, hro, htail⟩ := packAdapters_host_exit_at tHost sf hfix hhost φ regs other
+    hld.toAtZero hv hoth_tgt
+    ⟨by simpa only [Nat.zero_add] using hhdr.1,
+      fun i => by simpa only [Nat.zero_add] using hhdr.2 i⟩ hrel
+  simp only [HasPackHeaderAt, Nat.zero_add] at hh hpre hro htail
+  exact ⟨hh, hpre, hro, htail⟩
+
+private theorem packAdapters_entry_at {b0 : ℕ} {L : Fin k → ℕ} {x₀ : Data ι r_p}
+    {x₁ : Data (Fin k ⊕ ι) r_c} (hld : regs.LoadedAt b0 L x₀.regs)
+    (hfr : b0 + packOffset L k ≤ (x₀.addressSpaces tHost).frontier)
+    (hregs : ∀ c, x₀.regs (regs.regMap c) = x₁.regs c)
+    (hpre : ∀ j : Fin k, (x₀.addressSpaces tHost).slice (b0 + packOffset L j.val) (L j) =
+      x₁.addressSpaces (.inl j))
+    (htail : (x₀.addressSpaces tHost).slice (b0 + packOffset L k)
+      ((x₀.addressSpaces tHost).frontier - (b0 + packOffset L k)) = x₁.addressSpaces (.inr tHost))
+    (hoth_v : ∀ i hi, (other i hi).view x₀ = x₁.addressSpaces (.inr i))
+    (hoth_inv : ∀ i hi, (other i hi).inv x₀) :
+    AdapterRel (packAdapters tHost sf hfix hhost φ regs other) regs.regMap x₀ x₁ x₀ :=
+  AdapterRel.entry hregs
+    (packAdapters_cases (fun p a => a.view x₀ = x₁.addressSpaces p)
+      (fun j => by simpa only [fixedSlice, hld.base, hld.len] using hpre j)
+      (by simpa only [tailSlice, hld.tail] using htail) hoth_v)
+    (packAdapters_cases (fun _ a => a.inv x₀)
+      (fun j => Or.inr ((congrArg₂ (· + ·) (hld.base j) (hld.len j)).trans_le
+        ((packOffset_shift_le b0 L j j.isLt).trans hfr)))
+      (by simpa only [tailSlice, hld.tail] using hfr) hoth_inv)
 
 /-- Introduce `AdapterRel` for `packAdapters` at `x₀` from host-slice and `other` hypotheses. -/
 theorem packAdapters_entry {L : Fin k → ℕ} {x₀ : Data ι r_p} {x₁ : Data (Fin k ⊕ ι) r_c}
@@ -483,14 +576,9 @@ theorem packAdapters_entry {L : Fin k → ℕ} {x₀ : Data ι r_p} {x₁ : Data
     (hoth_v : ∀ i hi, (other i hi).view x₀ = x₁.addressSpaces (.inr i))
     (hoth_inv : ∀ i hi, (other i hi).inv x₀) :
     AdapterRel (packAdapters tHost sf hfix hhost φ regs other) regs.regMap x₀ x₁ x₀ :=
-  AdapterRel.entry hregs
-    (packAdapters_cases (fun p a => a.view x₀ = x₁.addressSpaces p)
-      (fun j => by simpa only [fixedSlice, hld.base, hld.len] using hpre j)
-      (by simpa only [tailSlice, hld.tail] using htail) hoth_v)
-    (packAdapters_cases (fun _ a => a.inv x₀)
-      (fun j => Or.inr ((congrArg₂ (· + ·) (hld.base j) (hld.len j)).trans_le
-        ((packOffset_add_le L j j.isLt).trans hfr)))
-      (by simpa only [tailSlice, hld.tail] using hfr) hoth_inv)
+  packAdapters_entry_at tHost sf hfix hhost φ regs other hld.toAtZero (by rwa [Nat.zero_add])
+    hregs (fun j => by simpa only [Nat.zero_add] using hpre j)
+    (by simpa only [Nat.zero_add] using htail) hoth_v hoth_inv
 
 end PackAdapters
 
@@ -693,10 +781,28 @@ theorem packWithHeader_not_readsWidth {code : Code (Sum.elim sf σ) B r_c} (hc :
 private abbrev passAd :=
   packAdapters tHost sf hfix hhost φ regs (fun i _ => passthrough i (σ i) le_rfl B r_p)
 
+private theorem passAd_valid_at {b0 : ℕ} {L : Fin k → ℕ} {rv : Fin r_p → ℕ}
+    (hld : regs.LoadedAt b0 L rv) :
+    AdaptersValid (passAd tHost sf hfix hhost φ regs) regs.regMap rv :=
+  packAdapters_valid_at tHost sf hfix hhost φ regs _ hld
+    (fun _ _ => rfl) (fun _ _ _ => False.elim) (fun _ _ _ => False.elim)
+
+private theorem passAd_peak_at {b0 : ℕ} {L : Fin k → ℕ} {x₀ u₂ : Data ι r_p}
+    {u₁ : Data (Fin k ⊕ ι) r_c} (hld : regs.LoadedAt b0 L x₀.regs)
+    (hr : AdapterRel (passAd tHost sf hfix hhost φ regs) regs.regMap x₀ u₁ u₂) :
+    (fun t => (u₂.addressSpaces t).frontier) ≤ fun t =>
+      if t = tHost then b0 + packOffset L k + (u₁.addressSpaces (.inr tHost)).frontier
+      else (u₁.addressSpaces (.inr t)).frontier :=
+  le_hostPeak tHost
+    (packAdapters_host_frontier_le tHost sf hfix hhost φ regs _ hld.tail
+      (passAd_valid_at tHost sf hfix hhost φ regs hld) hr)
+    (fun t ht => (congrArg (·.frontier) (show u₂.addressSpaces t = u₁.addressSpaces (.inr t)
+      by simpa only [passAd, packAdapters, ht, ↓reduceDIte, passthrough]
+        using hr.views_eq (.inr t))).le)
+
 private theorem packWithHeader_valid :
     AdaptersValid (passAd tHost sf hfix hhost φ regs) regs.regMap (packLoadedRegs regs L) :=
-  packAdapters_valid tHost sf hfix hhost φ regs _ (packLoadedRegs_spec regs L).1
-    (fun _ _ => rfl) (fun _ _ _ => False.elim) (fun _ _ _ => False.elim)
+  passAd_valid_at tHost sf hfix hhost φ regs (packLoadedRegs_spec regs L).1.toAtZero
 
 private theorem packWithHeader_peak {st₂ : AddressSpaceStore ι}
     {u₁ : Data (Fin k ⊕ ι) r_c} {u₂ : Data ι r_p}
@@ -704,13 +810,9 @@ private theorem packWithHeader_peak {st₂ : AddressSpaceStore ι}
       ⟨packLoadedRegs regs L, st₂⟩ u₁ u₂) :
     (fun t => (u₂.addressSpaces t).frontier) ≤ fun t =>
       if t = tHost then packOffset L k + (u₁.addressSpaces (.inr tHost)).frontier
-      else (u₁.addressSpaces (.inr t)).frontier :=
-  le_hostPeak tHost
-    (packAdapters_host_frontier_le tHost sf hfix hhost φ regs _ (packLoadedRegs_spec regs L).1.tail
-      (packWithHeader_valid L tHost sf hfix hhost φ regs) hr)
-    (fun t ht => (congrArg (·.frontier) (show u₂.addressSpaces t = u₁.addressSpaces (.inr t)
-      by simpa only [passAd, packAdapters, ht, ↓reduceDIte, passthrough]
-        using hr.views_eq (.inr t))).le)
+      else (u₁.addressSpaces (.inr t)).frontier := by
+  simpa only [Nat.zero_add] using
+    passAd_peak_at tHost sf hfix hhost φ regs (packLoadedRegs_spec regs L).1.toAtZero hr
 
 variable (code : Code (Sum.elim sf σ) B r_c)
   {st₁ : AddressSpaceStore (Fin k ⊕ ι)} {st₂ : AddressSpaceStore ι}
@@ -801,6 +903,266 @@ theorem packWithHeader_isSingleRand :
       (packLoadedRegs_spec regs L).1 hok fun _ _ => trivial)
 
 end PackWithHeader
+
+/-! ## Runtime-base wrapped structured call -/
+
+/-- Decode the callee state over `Fin k ⊕ ι` from a caller state `x` whose `tHost` bank holds a
+packed layout of prefix lengths `L` starting at offset `b0`. -/
+@[expose] def packDecodeAt {k r_c r_p : ℕ} {ι : Type*} [DecidableEq ι]
+    (tHost : ι) (b0 : ℕ) (L : Fin k → ℕ) (regs : PackRegs k r_c r_p)
+    (x : Data ι r_p) : Data (Fin k ⊕ ι) r_c :=
+  ⟨x.regs ∘ regs.regMap, fun
+    | .inl j => (x.addressSpaces tHost).slice (b0 + packOffset L j.val) (L j)
+    | .inr i => if i = tHost then
+        (x.addressSpaces tHost).slice (b0 + packOffset L k)
+          ((x.addressSpaces tHost).frontier - (b0 + packOffset L k))
+      else x.addressSpaces i⟩
+
+/-- Exit-store relation established by `packWithHeaderAt` at runtime base `b0` on backing port
+`tHost`, preserving `[0, b0)`, the `k`-word header at `[b0, b0 + k)`, and every `.readOnly` prefix
+slice. -/
+structure PackExitRelAt {k : ℕ} {ι : Type*} (tHost : ι) (sf : AddressSpaceSig (Fin k))
+    (b0 : ℕ) (L : Fin k → ℕ) (st₀ : AddressSpaceStore ι)
+    (fin₁ : AddressSpaceStore (Fin k ⊕ ι)) (fin₂ : AddressSpaceStore ι) : Prop where
+  /-- `fin₂ tHost` still carries the `k`-word header `L` at `[b0, b0 + k)`. -/
+  header : HasPackHeaderAt b0 L (fin₂ tHost)
+  /-- Every cell of `tHost` strictly below `b0` is unchanged from `st₀ tHost`. -/
+  below_eq : ∀ a < b0, (fin₂ tHost).mem a = (st₀ tHost).mem a
+  /-- Every caller address space retains its initial cell width. -/
+  width_eq : ∀ t, (fin₂ t).width = (st₀ t).width
+  /-- Every caller address space remains bounded when it starts bounded. -/
+  bounded : ∀ t, (st₀ t).Bounded → (fin₂ t).Bounded
+  /-- Each prefix slice of `fin₂ tHost` equals `fin₁ (.inl j)`. -/
+  prefix_eq : ∀ j : Fin k, (fin₂ tHost).slice (b0 + packOffset L j.val) (L j) = fin₁ (.inl j)
+  /-- Every `.readOnly` prefix slice is unchanged from `st₀ tHost`. -/
+  prefix_preserved : ∀ j : Fin k, sf j = .readOnly →
+    (fin₂ tHost).slice (b0 + packOffset L j.val) (L j) =
+      (st₀ tHost).slice (b0 + packOffset L j.val) (L j)
+  /-- The suffix slice of `fin₂ tHost` equals `fin₁ (.inr tHost)`. -/
+  tail_eq : (fin₂ tHost).slice (b0 + packOffset L k)
+      ((fin₂ tHost).frontier - (b0 + packOffset L k)) = fin₁ (.inr tHost)
+  /-- Every caller port other than `tHost` equals the corresponding callee port. -/
+  other_eq : ∀ i, i ≠ tHost → fin₂ i = fin₁ (.inr i)
+
+section PackWithHeaderAt
+
+variable {k : ℕ} {ι : Type*} [DecidableEq ι] {σ : AddressSpaceSig ι} {B : Basis} {r_c r_p : ℕ}
+  (tHost : ι) (sf : AddressSpaceSig (Fin k))
+  (hfix : ∀ j, sf j ≤ .readWrite .fixed) (hhost : ∀ j, sf j ≤ σ tHost)
+  (φ : exactAdditive.Simulates B) (regs : PackRegs k r_c r_p)
+
+private def packPrologueAtStep (rBase0 : Fin r_p) (i : Fin k) : Code σ B r_p :=
+  .seq (.op (.const regs.rTmp i.val)) <|
+  .seq (.op (exactAddOp φ regs.rTmp rBase0 regs.rTmp)) <|
+  .seq (.op (.load (regs.rLen i) tHost regs.rTmp))
+    (.op (exactAddOp φ (regs.rBound (i.val + 1)) (regs.rBase i) (regs.rLen i)))
+
+private abbrev packPrologueAtInit (rBase0 : Fin r_p) : Code σ B r_p :=
+  .seq (.op (.const regs.rTmp k)) (.op (exactAddOp φ (regs.rBound 0) rBase0 regs.rTmp))
+
+private def packPrologueAt (rBase0 : Fin r_p) : Code σ B r_p :=
+  Fin.foldl k (fun c i => .seq c (packPrologueAtStep tHost φ regs rBase0 i))
+    (packPrologueAtInit φ regs rBase0)
+
+private theorem packPrologueAtStep_exec {w b0 : ℕ} {L : Fin k → ℕ} {rBase0 : Fin r_p}
+    (i : Fin k) {y : Data ι r_p} (hrB : rBase0 ∉ Set.range regs.slot)
+    (hb0 : y.regs rBase0 = b0) (hbi : y.regs (regs.rBase i) = b0 + packOffset L i.val)
+    (hhdr : HasPackHeaderAt b0 L (y.addressSpaces tHost))
+    (hfit : Fits w (b0 + packOffset L k)) :
+    CodeExecPeak w (packPrologueAtStep (σ := σ) tHost φ regs rBase0 i) y (fun z pk =>
+      z.addressSpaces = y.addressSpaces ∧
+        z.regs (regs.rLen i) = L i ∧
+        z.regs (regs.rBound (i.val + 1)) = b0 + packOffset L (i.val + 1) ∧
+        (∀ r, r ≠ regs.rTmp → r ≠ regs.rLen i → r ≠ regs.rBound (i.val + 1) →
+          z.regs r = y.regs r) ∧
+        ∀ t, pk t = (y.addressSpaces t).frontier) 4 := by
+  have hk_le : k ≤ packOffset L k := packOffset_mono L (Nat.zero_le k)
+  have ⟨hadd, hsucc, hfr⟩ := And.intro (packOffset_add_le L i i.isLt)
+    (And.intro (packOffset_succ_fin L i) hhdr.1)
+  have hlb : regs.rLen i ≠ regs.rBound (i.val + 1) := regs.slot_ne (by split_ifs <;> omega)
+  let z₂ := (y.set regs.rTmp i.val).set regs.rTmp (b0 + i.val)
+  have hzr : z₂.regs regs.rTmp = b0 + i.val := update_self _ _ _
+  have hzas : z₂.addressSpaces = y.addressSpaces := rfl
+  have hload := CodeExecPeak.load (σ := σ) (B := B) (w := w) (x := z₂) (d := regs.rLen i)
+    (a := regs.rTmp) (t := tHost)
+    (by simpa only [hzr, hzas] using (show b0 + i.val < (y.addressSpaces tHost).frontier by omega))
+    (by simpa only [hzr, hzas, hhdr.2 i] using (show Fits w (L i) by fits))
+  rw [hzr, hzas, hhdr.2 i] at hload
+  refine ((CodeExecPeak.const (σ := σ) (B := B) (w := w) (x := y) (d := regs.rTmp) (v := i.val)
+      (by fits)).seq_eq_same (fun _ => le_rfl) <|
+    (exactAdd_execPeak φ (d := regs.rTmp) (a := rBase0) (b := regs.rTmp) (v := b0 + i.val)
+      (congrArg₂ (· + ·) ((update_of_ne (fun h => hrB ⟨_, h.symm⟩) _ _).trans hb0)
+        (update_self _ _ _)) (by fits)).seq_eq_same (fun _ => le_rfl) <|
+    hload.seq_eq_same (fun _ => le_rfl) <|
+    exactAdd_execPeak φ (d := regs.rBound (i.val + 1)) (a := regs.rBase i) (b := regs.rLen i)
+      (v := b0 + packOffset L (i.val + 1)) ((congrArg₂ (· + ·) ((update3_of_ne
+        (regs.slot_ne (by omega)) (regs.slot_ne (by omega)) (regs.slot_ne (by omega))).trans hbi)
+        (update_self _ _ _)).trans ((Nat.add_assoc ..).trans (congrArg (b0 + ·) hsucc.symm)))
+      (by fits)).mono (fun _ _ ⟨hz, hpk⟩ => hz ▸ ⟨rfl,
+    (update_of_ne hlb _ _).trans (update_self _ _ _), update_self _ _ _,
+    fun _ ht hl hb => (update3_of_ne ht hl hb).trans (update_of_ne ht _ _), hpk⟩) le_rfl
+
+private abbrev PackPrologueAtInv (b0 : ℕ) (L : Fin k → ℕ) (x : Data ι r_p)
+    (m : ℕ) (y : Data ι r_p) (pk : ι → ℕ) : Prop :=
+  y.addressSpaces = x.addressSpaces ∧
+    (∀ j : Fin k, j.val < m → y.regs (regs.rBase j) = b0 + packOffset L j.val ∧
+      y.regs (regs.rLen j) = L j) ∧
+    y.regs (regs.rBound m) = b0 + packOffset L m ∧
+    (∀ c, y.regs (regs.regMap c) = x.regs (regs.regMap c)) ∧
+    (∀ r, r ∉ Set.range regs.slot → y.regs r = x.regs r) ∧
+    ∀ t, pk t = (x.addressSpaces t).frontier
+
+private theorem packPrologueAt_exec {w b0 : ℕ} {L : Fin k → ℕ} {rBase0 : Fin r_p}
+    {x : Data ι r_p} (hrB : rBase0 ∉ Set.range regs.slot) (hb0 : x.regs rBase0 = b0)
+    (hhdr : HasPackHeaderAt b0 L (x.addressSpaces tHost))
+    (hfit : Fits w (b0 + packOffset L k)) :
+    CodeExecPeak w (packPrologueAt (σ := σ) tHost φ regs rBase0) x (fun y pk =>
+      y.addressSpaces = x.addressSpaces ∧ regs.LoadedAt b0 L y.regs ∧
+        (∀ c, y.regs (regs.regMap c) = x.regs (regs.regMap c)) ∧
+        (∀ r, r ∉ Set.range regs.slot → y.regs r = x.regs r) ∧
+        ∀ t, pk t = (x.addressSpaces t).frontier) (2 + 4 * k) := by
+  have hk_le : k ≤ packOffset L k := packOffset_mono L (Nat.zero_le k)
+  have hneS {r} (hr : r ∉ Set.range regs.slot) (s) : r ≠ regs.slot s := fun h => hr ⟨s, h.symm⟩
+  have hkeep0 {r} (ht : r ≠ regs.rTmp) (hb : r ≠ regs.rBound 0) :
+      ((x.set regs.rTmp k).set (regs.rBound 0) (b0 + k)).regs r = x.regs r :=
+    (update_of_ne hb _ _).trans (update_of_ne ht _ _)
+  have hbk : regs.rBound k = regs.rTail :=
+    congrArg regs.slot (Fin.ext (ite_eq_right (Nat.lt_irrefl k)))
+  have h0 : CodeExecPeak (σ := σ) w (packPrologueAtInit φ regs rBase0) x
+      (PackPrologueAtInv regs b0 L x 0) (2 + 4 * 0) :=
+    CodeExecPeak.mono ((CodeExecPeak.const (σ := σ) (B := B) (w := w) (x := x) (d := regs.rTmp)
+      (v := k) (by fits)).seq_eq_same (fun _ => le_rfl) (exactAdd_execPeak φ (d := regs.rBound 0)
+        (a := rBase0) (b := regs.rTmp) (v := b0 + k) (congrArg₂ (· + ·)
+          ((update_of_ne (hneS hrB _) _ _).trans hb0) (update_self _ _ _)) (by fits)))
+      (fun _ _ ⟨hz, hpk⟩ => hz ▸ ⟨rfl, fun _ h => absurd h (Nat.not_lt_zero _), update_self _ _ _,
+        fun _ => hkeep0 (regs.slot_ne (by omega)) (regs.slot_ne (by split_ifs <;> omega)),
+        fun _ hr => hkeep0 (hneS hr _) (hneS hr _), hpk⟩) le_rfl
+  rw [packPrologueAt]
+  refine (foldl_invariant (n := k)
+    (fun m (c : Code σ B r_p) => CodeExecPeak w c x (PackPrologueAtInv regs b0 L x m) (2 + 4 * m))
+    (fun c i => .seq c (packPrologueAtStep (σ := σ) tHost φ regs rBase0 i))
+    (packPrologueAtInit (σ := σ) φ regs rBase0) h0
+    fun i _ ih => CodeExecPeak.mono_bound (ih.seq fun y _ ⟨has, hprev, hbnd, hreg, hout, hpk₁⟩ => by
+      have hbe : regs.rBound i.val = regs.rBase i :=
+        congrArg regs.slot (Fin.ext (ite_eq_left i.isLt))
+      have hbi := (congrArg y.regs hbe).symm.trans hbnd
+      refine (packPrologueAtStep_exec tHost φ regs i hrB ((hout rBase0 hrB).trans hb0) hbi
+        (by rwa [has]) hfit).mono (fun _ _ ⟨hzas, hzl, hzb, hkeep, hpk₂⟩ => ?_) le_rfl
+      refine ⟨hzas.trans has, fun j hj => ?_, hzb,
+        fun c => (hkeep (regs.regMap c) (regs.slot_ne (by omega)) (regs.slot_ne (by omega))
+          (regs.slot_ne (by split_ifs <;> omega))).trans (hreg c),
+        fun r hr => (hkeep r (hneS hr _) (hneS hr _) (hneS hr _)).trans (hout r hr),
+        fun t => by simp only [hpk₁ t, hpk₂ t, has, max_self]⟩
+      have hbj := hkeep (regs.rBase j) (regs.slot_ne (by omega)) (regs.slot_ne (by omega))
+        (regs.slot_ne (by split_ifs <;> omega))
+      rcases eq_or_ne j.val i.val with he | hne
+      · obtain rfl : j = i := Fin.ext he
+        exact ⟨hbj.trans hbi, hzl⟩
+      · exact ⟨hbj.trans (hprev j (by omega)).1, (hkeep (regs.rLen j) (regs.slot_ne (by omega))
+          (regs.slot_ne fun h => hne (Nat.add_left_cancel h))
+          (regs.slot_ne (by split_ifs <;> omega))).trans (hprev j (by omega)).2⟩)
+      (by omega)).mono (fun y _ ⟨has, hprev, hbnd, hreg, hout, hpk⟩ => ⟨has,
+    ⟨fun i => (hprev i i.isLt).1, fun i => (hprev i i.isLt).2,
+      (congrArg y.regs hbk).symm.trans hbnd⟩, hreg, hout, hpk⟩) le_rfl
+
+/-- Wrap `code` over `Sum.elim sf σ` with a `2 + 4 * k`-instruction prologue loading the `k`-word
+header from `[regs rBase0, regs rBase0 + k)` of `tHost`, using `passthrough` on non-host ports.
+`rBase0` sits outside `PackRegs`, keeping `PackRegs` at `r_c + 2 * k + 2` registers. -/
+def packWithHeaderAt (rBase0 : Fin r_p) (code : Code (Sum.elim sf σ) B r_c) : Code σ B r_p :=
+  .seq (packPrologueAt tHost φ regs rBase0)
+    (packBody tHost sf hfix hhost φ regs (fun i _ => passthrough i (σ i) le_rfl B r_p) code)
+
+/-- `packWithHeaderAt` preserves `¬ReadsWidth`. -/
+theorem packWithHeaderAt_not_readsWidth (rBase0 : Fin r_p)
+    {code : Code (Sum.elim sf σ) B r_c} (hc : ¬code.ReadsWidth) :
+    ¬(packWithHeaderAt tHost sf hfix hhost φ regs rBase0 code).ReadsWidth := by
+  have hadd := not_readsWidth_exactAdditive φ ⟨.bin .add, by decide⟩
+  simp only [packWithHeaderAt, packPrologueAt, Code.readsWidth_seq, not_or]
+  refine ⟨foldl_invariant (n := k) (fun _ (c : Code σ B r_p) => ¬c.ReadsWidth)
+      (fun c i => .seq c (packPrologueAtStep (σ := σ) tHost φ regs rBase0 i))
+      (packPrologueAtInit (σ := σ) φ regs rBase0)
+      (by
+        dsimp only [packPrologueAtInit]
+        simp only [Code.readsWidth_seq, Code.readsWidth_op, not_or]
+        exact ⟨id, hadd⟩)
+      (fun _ _ ih => by
+        dsimp only [packPrologueAtStep]
+        simp only [Code.readsWidth_seq, Code.readsWidth_op, not_or]
+        exact ⟨ih, id, hadd, id, hadd⟩),
+    packBody_not_readsWidth tHost sf hfix hhost φ regs _
+      (fun _ _ => AddressSpaceAdapter.passthrough_notReadsWidth ..) hc⟩
+
+private abbrev passAdSoundAt {w b0 : ℕ} {L : Fin k → ℕ} {x₀ : Data ι r_p}
+    (hld : regs.LoadedAt b0 L x₀.regs) :
+    (adapterMacro (passAd tHost sf hfix hhost φ regs) regs.regMap).Sound w w :=
+  adapterMacroSound (passAd tHost sf hfix hhost φ regs) regs.regMap x₀ w 3 (by decide)
+    (packAdapters_maxSteps tHost sf hfix hhost φ regs _ fun _ _ => show 1 ≤ 3 by decide)
+    (passAd_valid_at tHost sf hfix hhost φ regs hld)
+    (fun pk t => if t = tHost then b0 + packOffset L k + pk (.inr tHost) else pk (.inr t))
+    (fun _ _ h => hostPeak_le tHost (Nat.add_le_add_left (h _) _) fun t _ => h (.inr t))
+    (fun hr => passAd_peak_at tHost sf hfix hhost φ regs hld hr)
+
+private theorem passAd_exit_at {b0 : ℕ} {L : Fin k → ℕ}
+    {x₀ y₂ : Data ι r_p} {y₁ : Data (Fin k ⊕ ι) r_c}
+    (hld : regs.LoadedAt b0 L x₀.regs)
+    (hhdr : HasPackHeaderAt b0 L (x₀.addressSpaces tHost))
+    (hrel : AdapterRel (passAd tHost sf hfix hhost φ regs) regs.regMap x₀ y₁ y₂) :
+    packDecodeAt tHost b0 L regs y₂ = y₁ ∧
+      (∀ r, r ∉ Set.range regs.slot → y₂.regs r = x₀.regs r) ∧
+      PackExitRelAt tHost sf b0 L x₀.addressSpaces y₁.addressSpaces y₂.addressSpaces := by
+  obtain ⟨hhdr', hbelow, hpre', hro', htail'⟩ := packAdapters_host_exit_at tHost sf hfix hhost φ
+    regs _ hld (passAd_valid_at tHost sf hfix hhost φ regs hld) (fun _ _ => rfl) hhdr hrel
+  have hoth (i : ι) (hi : i ≠ tHost) : y₂.addressSpaces i = y₁.addressSpaces (.inr i) := by
+    simpa only [passAd, packAdapters, hi, ↓reduceDIte, passthrough] using hrel.views_eq (.inr i)
+  refine ⟨Data.ext (funext hrel.regs_eq) (funext fun
+      | .inl j => hpre' j
+      | .inr i => if hi : i = tHost then (ite_eq_left hi).trans
+          (htail'.trans (congrArg (fun u => y₁.addressSpaces (.inr u)) hi.symm))
+        else (ite_eq_right hi).trans (hoth i hi)),
+    fun r hr => hrel.frame.regs_eq r (fun ⟨_, hc⟩ => hr ⟨_, hc⟩)
+      (packAdapters_cases (fun _ a => r ∉ a.scratch)
+        (fun _ hm => hr ⟨_, (Set.mem_singleton_iff.mp hm).symm⟩)
+        (fun hm => hr ⟨_, (Set.mem_singleton_iff.mp hm).symm⟩) (fun _ _ => False.elim)),
+    ⟨hhdr', hbelow, hrel.frame.width_eq, hrel.frame.bounded, hpre', hro', htail', hoth⟩⟩
+
+/-- Structured deterministic soundness of `packWithHeaderAt` from an arbitrary caller state `x₂`
+with `x₂.regs rBase0 = b0` (`rBase0 ∉ Set.range regs.slot`) and a `k`-word header `L` at
+`[b0, b0 + k)` of `tHost`. Runs in at most `2 + 4 * k + 3 * T` steps, preserves `[0, b0)`, the
+header, every `.readOnly` prefix slice, and every register outside `Set.range regs.slot`. -/
+theorem packWithHeaderAt_execPeak {w b0 T : ℕ} {L : Fin k → ℕ}
+    {rBase0 : Fin r_p} {code : Code (Sum.elim sf σ) B r_c} {x₂ : Data ι r_p}
+    {post : Data (Fin k ⊕ ι) r_c → (Fin k ⊕ ι → ℕ) → Prop}
+    (hrB : rBase0 ∉ Set.range regs.slot) (hb0 : x₂.regs rBase0 = b0)
+    (hhdr : HasPackHeaderAt b0 L (x₂.addressSpaces tHost))
+    (hcode : CodeExecPeak w code (packDecodeAt tHost b0 L regs x₂) post T)
+    (hfit : ∀ y pk, post y pk → Fits w (b0 + packOffset L k + pk (.inr tHost))) :
+    CodeExecPeak w (packWithHeaderAt tHost sf hfix hhost φ regs rBase0 code) x₂
+      (fun y₂ pk₂ => ∃ y₁ pk₁, post y₁ pk₁ ∧
+        (∀ c, y₂.regs (regs.regMap c) = y₁.regs c) ∧
+        (∀ r, r ∉ Set.range regs.slot → y₂.regs r = x₂.regs r) ∧
+        PackExitRelAt tHost sf b0 L x₂.addressSpaces y₁.addressSpaces y₂.addressSpaces ∧
+        pk₂ ≤ fun t =>
+          if t = tHost then b0 + packOffset L k + pk₁ (.inr tHost) else pk₁ (.inr t))
+      (2 + 4 * k + 3 * T) := by
+  obtain ⟨_, _, hy₀⟩ := hcode.exists_post
+  have := hfit _ _ hy₀
+  refine (packPrologueAt_exec (σ := σ) (w := w) tHost φ regs hrB hb0 hhdr (by fits)).seq
+    fun x₀ _ ⟨has₀, hld₀, hreg₀, hout₀, hpk₀⟩ => ?_
+  have hhdr₀ : HasPackHeaderAt b0 L (x₀.addressSpaces tHost) := by rwa [has₀]
+  have hentry := packAdapters_entry_at tHost sf hfix hhost φ regs
+    (fun i _ => passthrough i (σ i) le_rfl B r_p) (x₁ := packDecodeAt tHost b0 L regs x₂)
+    hld₀ hhdr₀.1 hreg₀ (fun _ => by simp only [packDecodeAt, has₀])
+    (by simp only [packDecodeAt, has₀, ↓reduceIte])
+    (fun i hi => by simp only [passthrough, packDecodeAt, has₀, hi, ↓reduceIte]) fun _ _ => trivial
+  refine ((passAdSoundAt (w := w) tHost sf hfix hhost φ regs hld₀).compileCode_execPeak
+    (test := Cond.rename regs.regMap) rfl (fun _ _ => trivial) hentry hcode
+    (fun y pk hy => packAdapters_headroom_at tHost sf hfix hhost φ regs _ hld₀ (hfit y pk hy)
+      fun _ _ => trivial)).init_le_peak.mono (fun _ _ ⟨⟨y₁, pk₁, hp, hrel, hpk⟩, hi⟩ => ?_) le_rfl
+  obtain ⟨_, hrout, hexit⟩ := passAd_exit_at tHost sf hfix hhost φ regs hld₀ hhdr₀ hrel
+  exact ⟨y₁, pk₁, hp, hrel.regs_eq, fun r hr => (hrout r hr).trans (hout₀ r hr), has₀ ▸ hexit,
+    fun t => Nat.max_le.mpr ⟨(hpk₀ t).le.trans ((has₀ ▸ hi t).trans (hpk t)), hpk t⟩⟩
+
+end PackWithHeaderAt
 
 /-! ## Single-prefix initialization -/
 

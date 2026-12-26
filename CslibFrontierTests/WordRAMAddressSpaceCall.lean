@@ -8,11 +8,13 @@ module
 -- upstream: local-only (tests)
 
 import CslibFrontier.Computability.WordRAM.AddressSpace.Pack
+import CslibFrontier.Computability.WordRAM.AddressSpace.ToFlat
 import CslibFrontier.Computability.WordRAM.AddressSpace.DataStructure
 
 /-!
 Boundary witnesses for `CslibFrontier.Computability.WordRAM.AddressSpace.Call`,
-`CslibFrontier.Computability.WordRAM.AddressSpace.Pack`, and
+`CslibFrontier.Computability.WordRAM.AddressSpace.Pack`,
+`CslibFrontier.Computability.WordRAM.AddressSpace.ToFlat`, and
 `CslibFrontier.Computability.WordRAM.AddressSpace.DataStructure`.
 -/
 
@@ -1087,5 +1089,118 @@ example :
     z, k, hk, by simpa only [Nat.zero_add] using hdr.mono_peak (by rintro (_ | _) <;> decide),
     hzh, hzo false (by decide), hzc 0, hzc 1, hzld.base 0, hzld.len 0, hzld.tail,
     hzk 6 (concatTest_not_mem_slot (by decide)), hzk 7 (concatTest_not_mem_slot (by decide))⟩
+
+/-! ## Composed `packWithHeaderAt` and `Code.toFlat` witnesses -/
+
+section PackToFlat
+
+open Cslib.WordRAM (ExecBounded Modifies fits_zero)
+
+private def packFlatSig : AddressSpaceSig Unit := fun () => .readWrite .fixed
+
+private def packPreSig : AddressSpaceSig (Fin 1) := fun _ => .readWrite .fixed
+
+private def packFlatRegs : PackRegs 1 2 7 := ⟨Fin.castSucc, Fin.castSucc_injective 6⟩
+
+private def packFlatInitMem (a : ℕ) : ℕ := [77, 88, 1, 10, 20, 99].getD a 0
+
+private def packFlatBank : AddressSpace := AddressSpace.ofList 8 [77, 88, 1, 10, 20]
+
+private theorem packFlat_notMem_last (n : ℕ) :
+    Fin.last n ∉ Set.range (Fin.castSucc : Fin n → Fin (n + 1)) :=
+  fun ⟨i, hi⟩ => Fin.castSucc_ne_last i hi
+
+private theorem packFlat_notMem_castAdd {j : Fin 9} (hj : 7 ≤ j.val) :
+    j ∉ Set.range (Fin.castAdd 2 : Fin 7 → Fin 9) :=
+  fun ⟨i, hi⟩ => Nat.not_lt_of_ge hj ((congrArg Fin.val hi).symm.trans_lt i.isLt)
+
+-- End-to-end `packWithHeaderAt` + `toFlat` at `w = 0`, `k = 0`, `b0 = 0`, `L = 0`.
+example :
+    let packed := packWithHeaderAt (σ := packFlatSig) () Fin.elim0 (fun j => j.elim0)
+      (fun j => j.elim0) exactAdditiveSimExact
+      (⟨Fin.castSucc, Fin.castSucc_injective 2⟩ : PackRegs 0 0 3) (Fin.last 2) .skip
+    let flat := packed.toFlat le_rfl Fin.castSucc (Fin.last 3) (Fin.last 3)
+    let x₀ : Cslib.WordRAM.Data 4 := ⟨fun _ => 0, fun _ => 0⟩
+    ¬flat.ReadsWidth ∧ ∃ z, ExecBounded 0 0 flat x₀ z 2 ∧
+      Modifies (Finset.range 0) x₀.mem z.mem ∧ z.Bounded 0 := by
+  intro packed flat x₀
+  let x₂ : Data Unit 3 := ⟨fun _ => 0, fun () => AddressSpace.empty 0⟩
+  have hpk := packWithHeaderAt_execPeak (σ := packFlatSig) (w := 0) (b0 := 0) (L := Fin.elim0)
+    (x₂ := x₂) () Fin.elim0 (fun j => j.elim0) (fun j => j.elim0) exactAdditiveSimExact
+    (⟨Fin.castSucc, Fin.castSucc_injective 2⟩ : PackRegs 0 0 3) (packFlat_notMem_last 2) rfl
+    ⟨le_rfl, fun j => j.elim0⟩
+    (CodeExecPeak.skip (post := fun _ pk => pk (.inr ()) = 0) rfl)
+    (fun _ _ h0 => by
+      rw [h0]
+      exact fits_zero 0)
+  obtain ⟨y, _, _, hex, hmod⟩ := Code.toFlat_execBounded (L := 0) (x := x₂) (x₀ := x₀) le_rfl
+    (Fin.castSucc_injective 3) (packFlat_notMem_last 3) (packFlat_notMem_last 3) rfl
+    (fun _ => rfl) (fun _ h => absurd h (Nat.not_lt_zero _))
+    (fun _ _ _ => rfl) (fun _ _ _ => rfl) hpk
+  exact ⟨mt (Code.readsWidth_toFlat ..).mp
+      (packWithHeaderAt_not_readsWidth () Fin.elim0 _ _ _ _ _ Code.readsWidth_skip),
+    embedFlat Fin.castSucc 0 x₀ y, hex, hmod,
+    hex.bounded ⟨fun _ => fits_zero 0, fun _ => fits_zero 0⟩⟩
+
+-- End-to-end `packWithHeaderAt` + `toFlat` at `w = 8`, `k = 1`, `b0 = 2`, `L = 5`, with `rLen = 7`
+-- holding `5`, `rW = 8` holding `8`, and `[0, 2)` and cell `5` framed.
+example :
+    let code : Code (Sum.elim packPreSig packFlatSig) .exact 2 := .op (.store (.inl 0) rfl 0 1)
+    let packed := packWithHeaderAt (σ := packFlatSig) () packPreSig (fun _ => le_rfl)
+      (fun _ => le_rfl) exactAdditiveSimExact packFlatRegs (Fin.last 6) code
+    let rm : Fin 7 → Fin 9 := Fin.castAdd 2
+    let flat := packed.toFlat le_rfl rm 7 8
+    let x₀ : Cslib.WordRAM.Data 9 := ⟨![0, 42, 0, 0, 0, 0, 2, 5, 8], packFlatInitMem⟩
+    ¬flat.ReadsWidth ∧ ∃ z, ExecBounded 8 5 flat x₀ z 9 ∧
+      Modifies (Finset.range 5) x₀.mem z.mem ∧
+      z.mem 0 = 77 ∧ z.mem 1 = 88 ∧ z.mem 2 = 1 ∧ z.mem 3 = 42 ∧ z.mem 4 = 20 ∧ z.mem 5 = 99 ∧
+      z.regs 6 = 2 ∧ z.regs 7 = 5 ∧ z.regs 8 = 8 := by
+  intro code packed rm flat x₀
+  let x₂ : Data Unit 7 := ⟨x₀.regs ∘ rm, fun () => packFlatBank⟩
+  let x₁ := packDecodeAt () 2 (fun _ => 1) packFlatRegs x₂
+  let t' : AddressSpace := ⟨8, 1, Function.update (x₁.addressSpaces (.inl 0)).mem 0 42⟩
+  have hcode : CodeExecPeak 8 code x₁ (fun y pk =>
+      (y.addressSpaces (.inl 0)).mem 0 = 42 ∧ (y.addressSpaces (.inr ())).frontier = 1 ∧
+        (y.addressSpaces (.inr ())).mem 0 = 20 ∧ pk (.inr ()) = 1) 1 :=
+    CodeExecPeak.op (o := .store (.inl 0) rfl 0 1) (y := x₁.setAddressSpace (.inl 0) t')
+      (Option.map_eq_some_iff.mpr ⟨t',
+        AddressSpace.write?_eq_some.mpr ⟨by decide, by decide, rfl⟩, rfl⟩)
+      ⟨by simp only [Data.setAddressSpace, t', Function.update_self], rfl, rfl, rfl⟩
+  have hpk := packWithHeaderAt_execPeak (σ := packFlatSig) (w := 8) (b0 := 2) (L := fun _ => 1)
+    (x₂ := x₂) () packPreSig (fun _ => le_rfl) (fun _ => le_rfl) exactAdditiveSimExact packFlatRegs
+    (packFlat_notMem_last 6) rfl ⟨by decide, fun ⟨0, _⟩ => rfl⟩ hcode
+    (fun _ _ ⟨_, _, _, hp⟩ => by
+      rw [hp]
+      decide)
+  obtain ⟨y, _, ⟨_, _, ⟨hv, htf, htm, _⟩, _, hout, hexit, _⟩, hex, hmod⟩ :=
+    Code.toFlat_execBounded (rLen := 7) (rW := 8) (L := 5) (x := x₂) (x₀ := x₀) le_rfl
+      (Fin.castAdd_injective 7 2) (packFlat_notMem_castAdd (j := 7) (by decide))
+      (packFlat_notMem_castAdd (j := 8) (by decide)) rfl (fun _ => rfl)
+      (fun a ha => by
+        match a with
+        | 0 | 1 | 2 | 3 | 4 => rfl
+        | _ + 5 => omega)
+      (fun _ _ _ => rfl) (fun _ _ _ => rfl) hpk
+  have hfr4 : 4 ≤ (y.addressSpaces ()).frontier := hexit.header.1
+  have hfr5 : (y.addressSpaces ()).frontier - 4 = 1 :=
+    (Nat.min_self _).symm.trans ((congrArg AddressSpace.frontier hexit.tail_eq).trans htf)
+  have hm3 : (y.addressSpaces ()).mem 3 = 42 :=
+    (ite_eq_left (show 0 < 1 ∧ 3 + 0 < (y.addressSpaces ()).frontier by omega)).symm.trans
+      ((congrFun (congrArg AddressSpace.mem (hexit.prefix_eq 0)) 0).trans hv)
+  have hm4 : (y.addressSpaces ()).mem 4 = 20 :=
+    (ite_eq_left (show 0 < (y.addressSpaces ()).frontier - 4 ∧
+      4 + 0 < (y.addressSpaces ()).frontier by omega)).symm.trans
+      ((congrFun (congrArg AddressSpace.mem hexit.tail_eq) 0).trans htm)
+  refine ⟨mt (Code.readsWidth_toFlat ..).mp
+      (packWithHeaderAt_not_readsWidth () packPreSig _ _ _ _ _ (mt (Code.readsWidth_op _).mp id)),
+    embedFlat rm 5 x₀ y, hex, hmod,
+    hexit.below_eq 0 (by decide), hexit.below_eq 1 (by decide), hexit.header.2 0,
+    hm3, hm4, hmod 5 Finset.notMem_range_self,
+    (embedFlat_regs_apply (Fin.castAdd_injective 7 2) (Fin.last 6)).trans
+      (hout (Fin.last 6) (packFlat_notMem_last 6)),
+    embedFlat_regs_of_notMem (packFlat_notMem_castAdd (j := 7) (by decide)),
+    embedFlat_regs_of_notMem (packFlat_notMem_castAdd (j := 8) (by decide))⟩
+
+end PackToFlat
 
 end CslibFrontierTests.WordRAMAddressSpaceCall
