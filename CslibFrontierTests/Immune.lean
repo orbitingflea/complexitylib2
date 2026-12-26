@@ -7,20 +7,28 @@ Authors: Samuel Schlesinger, Phillipp Schoppmann
 module
 -- upstream: local-only (tests)
 
+import CslibFrontier.Computability.Complexity.Classes.EXPSPACE.Decidable
 import CslibFrontier.Computability.Complexity.Classes.Immune.Construction
+import CslibFrontier.Computability.Complexity.Classes.Immune.CoreDensity
 import CslibFrontier.Computability.Complexity.Classes.Immune.DelayedDiagonal
+import CslibFrontier.Computability.Complexity.Classes.Immune.PolySpaceCore
 import CslibFrontier.Computability.Complexity.Classes.Immune.RecursiveCore
 import CslibFrontier.Computability.Complexity.Classes.Ladner.Stages
 import CslibFrontier.Computability.Complexity.Classes.P.Countable
+import CslibFrontier.Computability.Complexity.Classes.Space.Countable
+import CslibFrontier.Computability.Complexity.Classes.Space.TQBF
+import CslibFrontier.Computability.Complexity.Problems.TQBF.Paddable
 import CslibFrontier.Computability.Machines.Turing.MultiTape.Complexity.BigO.PolyTime
 import CslibFrontier.Computability.Machines.Turing.MultiTape.Complexity.PolyTime.Nat.Div
 import CslibFrontier.Computability.Machines.Turing.MultiTape.Halting.Splice
 import CslibFrontierTests.Halting
 
-/-! Immunity boundary witnesses on small classes, `even_length` in `P`, `[] ∉ BiImmune.language`,
-bounded word-index search (`Ladner.searchIndex?`), the capped-clock gate (`Ladner.capPow_gate_iff`),
-decider splicing (`exists_decider_ite_of_indicator_eq`), and `module`-mode clients of
-`DelayedDiagonal` and `RecursiveCore`. -/
+/-! Immunity and polynomial-space complexity-core boundary witnesses on small classes,
+`even_length` in `P ⊆ PSPACE`, `[] ∉ BiImmune.language`, bounded word-index search
+(`Ladner.searchIndex?`), the capped-clock gate (`Ladner.capPow_gate_iff`), decider splicing
+(`exists_decider_ite_of_indicator_eq`), `TQBF`, `EXPSPACE \ PSPACE`, `haltingProblem`, and
+`module`-mode clients of `DelayedDiagonal`, `RecursiveCore`, `RecursiveSpaceCore`, and
+`CoreDensity`, `APT`, `IsPPrintable`, `DenseCore`, `TQBF_paddable`, and `IsMaximalCore`. -/
 
 set_option linter.privateModule false
 
@@ -154,5 +162,183 @@ theorem delayedDiagonal_and_recursiveCore_client
       RecursiveCore.isDecidable_core dA hdecA, RecursiveCore.isComplexityCore_core hcA⟩,
     exists_infinite_isDecidable_isPolyTimeCore hdecA hnotP,
     fun _ => isPolyTimeCore_iff_isComplexityCore hdecA⟩
+
+section PolySpaceCore
+
+open Cslib.Logic.PL
+
+/-- `PSPACE` boundary witnesses: `PSPACE` is countable and `even_length` is a decidable member of
+`PSPACE` with only finite `PSPACE`-cores. -/
+theorem pspace_core_finite_boundaries (X : Set (List Bool))
+    (hX : IsPolySpaceCore encBits {w : List Bool | w.length % 2 = 0} X) :
+    (PSPACE encBits).Countable ∧
+    IsDecidable {w : List Bool | w.length % 2 = 0} encBits ∧
+    X.Finite := by
+  have hevenPS : {w : List Bool | w.length % 2 = 0} ∈ PSPACE encBits :=
+    P_subset_PSPACE even_length_mem_P
+  exact ⟨countable_PSPACE encBits, isDecidable_of_mem_PSPACE hevenPS,
+    hX.finite_of_mem_PSPACE hevenPS⟩
+
+/-- No machine decides the halting problem, so every set is vacuously a machine-level
+polynomial-space core of it. -/
+theorem haltingProblem_isPolySpaceCore (X : Set (List Bool × List Bool)) :
+    IsPolySpaceCore (encProd encBits encBits) haltingProblem X := by
+  refine isPolySpaceCore_iff.mpr fun k State _ tm htm => ?_
+  exact absurd (isDecidable_iff_isComputable_indicator.mpr
+    (isComputable_iff.mpr ⟨k, State, inferInstance, tm, htm⟩)) not_isDecidable_haltingProblem
+
+/-- The description of a machine that halts at once on every input, with output `[true]`. -/
+noncomputable def answerDesc : List Bool :=
+  Universal.eDesc (Universal.desc Halting.unitNum Universal.eBit (Halting.answer true))
+
+/-- The instances pairing `answerDesc` with every input. -/
+def answerInstances : Set (List Bool × List Bool) := {p | p.1 = answerDesc}
+
+/-- **Decidability is essential in `isPolySpaceCore_iff_isComplexityCore`**: `answerInstances` is
+an infinite `PSPACE` subset of the halting problem, so it is a machine-level polynomial-space core
+of the halting problem but not a complexity core of it for `PSPACE`. -/
+theorem answerInstances_isPolySpaceCore_not_isComplexityCore :
+    answerInstances ⊆ haltingProblem ∧ answerInstances.Infinite ∧
+    answerInstances ∈ PSPACE (encProd encBits encBits) ∧
+    IsPolySpaceCore (encProd encBits encBits) haltingProblem answerInstances ∧
+    ¬ IsComplexityCore (PSPACE (encProd encBits encBits)) haltingProblem answerInstances := by
+  have hsub : answerInstances ⊆ haltingProblem := by
+    rintro ⟨_, x⟩ rfl
+    exact (desc_mem_haltingProblem_iff Halting.unitNum (Halting.answer true) x).mpr
+      (Halting.answer_computes true x).halts
+  have hinf : answerInstances.Infinite :=
+    Set.infinite_of_injective_forall_mem (Prod.mk_right_injective _) fun _ => rfl
+  have hPS : answerInstances ∈ PSPACE (encProd encBits encBits) :=
+    P_subset_PSPACE
+      ⟨fun p => decide (p.1 = answerDesc), by fun_prop, fun _ => by simp [answerInstances]⟩
+  refine ⟨hsub, hinf, hPS, haltingProblem_isPolySpaceCore _, fun h => hinf ?_⟩
+  simpa using isComplexityCore_iff.mp h _ hPS (.inl hsub)
+
+/-- Unconditional `EXPSPACE \ PSPACE` core witness, and both sides of `TQBF`: its
+polynomial-space cores are finite, and under `P ≠ PSPACE` it has an infinite polynomial-time
+core. -/
+theorem expspace_and_tqbf_core_witnesses :
+    (∃ A ∈ EXPSPACE encBits, ∃ X ⊆ A, X.Infinite ∧ IsDecidable X encBits ∧
+      IsPolySpaceCore encBits A X ∧ IsComplexityCore (PSPACE encBits) A X ∧
+      IsPolyTimeCore encBits A X) ∧
+    (∀ Y, IsPolySpaceCore encQBF TQBF Y → Y.Finite) ∧
+    (P encBits ≠ PSPACE encBits → ∃ Y ⊆ TQBF, Y.Infinite ∧ IsPolyTimeCore encQBF TQBF Y) := by
+  obtain ⟨A, hA, X, hXA, hinf, hdec, hcore⟩ :=
+    exists_mem_EXPSPACE_infinite_isDecidable_isPolySpaceCore
+  exact ⟨⟨A, hA, X, hXA, hinf, hdec, hcore,
+    hcore.isComplexityCore (isDecidable_of_mem_EXPSPACE hA), hcore.isPolyTimeCore⟩,
+    fun _ hY => hY.finite_of_mem_PSPACE TQBF_pspaceComplete.1,
+    fun hne => TQBF.exists_infinite_isPolyTimeCore_of_P_ne_PSPACE hne⟩
+
+/-- Concrete requirement and core checks and external `module`-mode client exercise of the
+`RecursiveSpaceCore` interface. -/
+theorem recursiveSpaceCore_client
+    (d : Universal.Desc)
+    (hc : ∀ w, ∃ T, ∀ t, T ≤ t → Universal.runBool d w t = some (indicator Set.univ w))
+    {A : Set (List Bool)} (hdecA : IsDecidable A encBits) (hnotPS : A ∉ PSPACE encBits)
+    (dA : Universal.Desc)
+    (hcA : ∀ w, ∃ T, ∀ t, T ≤ t → Universal.runBool dA w t = some (indicator A w)) :
+    RecursiveSpaceCore.requirement 0 ∈ PSPACE encBits ∧
+    (∃ e, RecursiveSpaceCore.requirement e = {w : List Bool | w.length % 2 = 0}) ∧
+    RecursiveSpaceCore.selected d ∈ EXPSPACE encBits ∧
+    IsDecidable (RecursiveSpaceCore.selected d) encBits ∧
+    (RecursiveSpaceCore.core d Set.univ).Finite ∧
+    (RecursiveSpaceCore.core dA A ⊆ A ∧ (RecursiveSpaceCore.core dA A).Infinite ∧
+      IsDecidable (RecursiveSpaceCore.core dA A) encBits ∧
+      IsComplexityCore (PSPACE encBits) A (RecursiveSpaceCore.core dA A)) := by
+  obtain ⟨e, -, he⟩ := RecursiveSpaceCore.exists_requirement_eq
+    (P_subset_PSPACE even_length_mem_P) 0
+  have hfin : (RecursiveSpaceCore.core d Set.univ).Finite :=
+    (RecursiveSpaceCore.isComplexityCore_core hc).finite_of_mem
+      (P_subset_PSPACE univ_mem_P) (P_subset_PSPACE (compl_mem_P univ_mem_P))
+  have hcoreA : RecursiveSpaceCore.core dA A ⊆ A ∧ (RecursiveSpaceCore.core dA A).Infinite ∧
+      IsDecidable (RecursiveSpaceCore.core dA A) encBits ∧
+      IsComplexityCore (PSPACE encBits) A (RecursiveSpaceCore.core dA A) :=
+    ⟨RecursiveSpaceCore.core_subset dA A, RecursiveSpaceCore.infinite_core hcA hnotPS,
+      RecursiveSpaceCore.isDecidable_core dA hdecA, RecursiveSpaceCore.isComplexityCore_core hcA⟩
+  exact ⟨RecursiveSpaceCore.requirement_mem_PSPACE 0, ⟨e, he⟩,
+    RecursiveSpaceCore.selected_mem_EXPSPACE d, RecursiveSpaceCore.isDecidable_selected d,
+    hfin, hcoreA⟩
+
+end PolySpaceCore
+
+section CoreDensity
+
+open Cslib.Logic.PL
+
+/-- External `module`-mode checks for `TQBF_paddable`, `union_mem_SPARSE`, `APT`, `IsPPrintable`,
+and `P ⊊ APT`. -/
+theorem coreDensity_apt_and_tqbf_paddable :
+    (TQBF.unpad (TQBF.pad QBF.top []) = [] ∧
+      TQBF.unpad (TQBF.pad QBF.bot [true, false, true]) = [true, false, true] ∧
+      TQBF.pad QBF.top [false, true] ∈ TQBF ∧
+      TQBF.pad QBF.bot [false, true] ∉ TQBF ∧
+      ¬ IsImmune (P encQBF) TQBF) ∧
+    ({w : List Bool | ∀ b ∈ w, b = true} ∪ {[]} ∈ SPARSE encBits) ∧
+    ({w : List Bool | w.length % 2 = 0} ∈ APT encBits ∧
+      {w : List Bool | w.length % 2 = 0}ᶜ ∈ APT encBits ∧
+      IsPPrintable {w : List Bool | ∀ b ∈ w, b = true} ∧
+      {w : List Bool | ∀ b ∈ w, b = true} ∈ APT encBits ∧
+      ∃ A : Set (List Bool), A ∈ EXP encBits ∧ A ∈ TALLY ∧ A ∈ APT encBits ∧ A ∉ P encBits) := by
+  have hTQBF : TQBF.unpad (TQBF.pad QBF.top []) = [] ∧
+      TQBF.unpad (TQBF.pad QBF.bot [true, false, true]) = [true, false, true] ∧
+      TQBF.pad QBF.top [false, true] ∈ TQBF ∧
+      TQBF.pad QBF.bot [false, true] ∉ TQBF ∧
+      ¬ IsImmune (P encQBF) TQBF :=
+    ⟨TQBF.unpad_pad QBF.top [], TQBF.unpad_pad QBF.bot [true, false, true],
+      (TQBF.pad_mem_TQBF_iff QBF.top _).mpr (by
+        simp only [mem_TQBF]
+        decide),
+      fun h => (by
+        simp only [mem_TQBF]
+        decide : QBF.bot ∉ TQBF) ((TQBF.pad_mem_TQBF_iff QBF.bot [false, true]).mp h),
+      TQBF_paddable.not_isImmune_P⟩
+  have hSp : {w : List Bool | ∀ b ∈ w, b = true} ∪ {[]} ∈ SPARSE encBits :=
+    union_mem_SPARSE isPPrintable_allTrue.mem_SPARSE
+      (Set.finite_singleton ([] : List Bool)).mem_SPARSE
+  have hAPT : {w : List Bool | w.length % 2 = 0} ∈ APT encBits :=
+    P_subset_APT even_length_mem_P
+  have hTallyDec : IsDecidable {w : List Bool | ∀ b ∈ w, b = true} encBits :=
+    isDecidable_of_mem_P isPPrintable_allTrue.mem_P
+  exact ⟨hTQBF, hSp, hAPT, compl_mem_APT hAPT, isPPrintable_allTrue,
+    mem_APT_of_mem_TALLY hTallyDec fun _ hw => hw, exists_mem_APT_notMem_P⟩
+
+/-- External `module`-mode client of core-density equivalences, `DenseCore`, conditional
+non-sparse `P`-cores (`SAT`, `ThreeSAT`, `TQBF`), and maximal-core boundaries. -/
+theorem coreDensity_client
+    {A : Set (List Bool)} (hdecA : IsDecidable A encBits) (hnotAPT : A ∉ APT encBits)
+    (dA : Universal.Desc)
+    (hcA : ∀ w, ∃ T, ∀ t, T ≤ t → Universal.runBool dA w t = some (indicator A w)) :
+    (∃ X : Set (List Bool), X ∉ SPARSE encBits ∧ IsPolyTimeCore encBits A X) ∧
+    (DenseCore.selected dA ∈ E encBits ∧
+      DenseCore.selected dA ∉ SPARSE encBits ∧
+      IsComplexityCore (P encBits) A (DenseCore.selected dA)) ∧
+    (∃ X ∈ E encBits, X ∉ SPARSE encBits ∧ IsComplexityCore (P encBits) A X) ∧
+    (P encBits ≠ NP encBits →
+      (∃ X, X ∉ SPARSE encCNF ∧ IsPolyTimeCore encCNF SAT X) ∧
+      (∃ X, X ∉ SPARSE encCNF ∧ IsPolyTimeCore encCNF ThreeSAT X) ∧
+      ¬ ∃ X : Set (CNF ℕ), IsMaximalCore (P encCNF) SAT X) ∧
+    (P encBits ≠ PSPACE encBits →
+      ∃ X, X ∉ SPARSE encQBF ∧ IsPolyTimeCore encQBF TQBF X) ∧
+    (IsMaximalCore (P encBits) (∅ : Set (List Bool)) ∅ ∧
+      ¬ IsMaximalCore (P encBits) (∅ : Set (List Bool)) Set.univ ∧
+      IsMaximalCore (P encBits) BiImmune.language Set.univ) := by
+  have hmax : IsMaximalCore (P encBits) (∅ : Set (List Bool)) ∅ ∧
+      ¬ IsMaximalCore (P encBits) (∅ : Set (List Bool)) Set.univ ∧
+      IsMaximalCore (P encBits) BiImmune.language Set.univ :=
+    ⟨(isMaximalCore_P_iff_of_mem_P empty_mem_P).mpr Set.finite_empty,
+      fun h => Set.infinite_univ ((isMaximalCore_P_iff_of_mem_P empty_mem_P).mp h),
+      BiImmune.isBiImmune_language.isMaximalCore_univ⟩
+  exact ⟨(notMem_APT_iff_exists_notMem_SPARSE_isPolyTimeCore hdecA).mp hnotAPT,
+    ⟨DenseCore.selected_mem_E dA, DenseCore.notMem_SPARSE_selected hcA hnotAPT,
+      DenseCore.isComplexityCore_selected hcA hnotAPT⟩,
+    exists_mem_E_notMem_SPARSE_isComplexityCore_P_of_notMem_APT hdecA hnotAPT,
+    fun hne => ⟨SAT.exists_notMem_SPARSE_isPolyTimeCore_of_P_ne_NP hne,
+      ThreeSAT.exists_notMem_SPARSE_isPolyTimeCore_of_P_ne_NP hne,
+      SAT.not_exists_isMaximalCore_of_P_ne_NP hne⟩,
+    fun hne => TQBF.exists_notMem_SPARSE_isPolyTimeCore_of_P_ne_PSPACE hne,
+    hmax⟩
+
+end CoreDensity
 
 end CslibFrontierTests.Immune

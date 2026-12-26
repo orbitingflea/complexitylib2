@@ -47,6 +47,8 @@ modules), avoiding dependencies on polynomial-approximation leaves such as `CKKS
   arbitrary-scale statement).
 * Sub-Gaussian tail helpers impose no positivity guard on `σ : ℝ≥0`. At `σ = 0`, Lean's division
   yields the valid trivial per-coordinate tail `2 * exp 0 = 2`.
+* Also exports pure-`ℂ` / seminormed-group helpers `real_embed_shift_slot_eq` and
+  `norm_sub_triangle_of_lt` used by noise-shift sharpness proofs.
 
 No `CslibFrontierResults/` entry is claimed.
 
@@ -208,24 +210,41 @@ theorem toOuterMeasure_embed_poly_le {m B : ℕ} {Ω : Type*} [Finite Ω]
 
 /-- Peels a shifted `E`-bounded input error law `errLaw.map (· + shift)` on `{false}`, supplying
 the shifted canonical-embedding bound from `embedInt_encode_shift_sub_le` to `cont`. -/
-theorem toOuterMeasure_shift_embed_bind_le {m lvl : ℕ} (hm : 1 ≤ m) (P : LeveledParams m)
+theorem toOuterMeasure_shift_embed_bind_le {m : ℕ} (hm : 1 ≤ m) {Δ : ℝ} (hΔ : Δ ≠ 0)
     (errLaw : PMF (Negacyclic ℤ (2 ^ m))) (shift : Negacyclic ℤ (2 ^ m))
     (u : Fin (2 ^ m / 2) → ℂ) {E : ℝ}
     (herr : ∀ e ∈ errLaw.support,
       ∀ j : Fin (2 ^ m / 2), ‖embedInt (pow_ne_zero m two_ne_zero) e j‖ ≤ E)
     (cont : Negacyclic ℤ (2 ^ m) → PMF Bool)
-    (hgood : ∀ e_in, (∀ j, ‖embedInt (pow_ne_zero m two_ne_zero) (encode hm (P.Δ lvl) u + e_in) j -
-      (P.Δ lvl : ℂ) *
-        (u j + (P.Δ lvl : ℂ)⁻¹ * embedInt (pow_ne_zero m two_ne_zero) shift j)‖ ≤
+    (hgood : ∀ e_in, (∀ j, ‖embedInt (pow_ne_zero m two_ne_zero) (encode hm Δ u + e_in) j -
+      (Δ : ℂ) *
+        (u j + (Δ : ℂ)⁻¹ * embedInt (pow_ne_zero m two_ne_zero) shift j)‖ ≤
       ((2 ^ m : ℕ) : ℝ) / 2 + E) → (cont e_in).toOuterMeasure {false} ≤ 0) :
     ((errLaw.map (· + shift)).bind cont).toOuterMeasure {false} ≤ 0 :=
   (PMF.toOuterMeasure_bind_le_add (errLaw.map (· + shift)) cont
     {e | ¬ ∀ j : Fin (2 ^ m / 2),
       ‖embedInt (pow_ne_zero m two_ne_zero) (e - shift) j‖ ≤ E} {false} 0
     fun e_in _ he_ok => hgood e_in (by
-      simpa only [sub_add_cancel] using embedInt_encode_shift_sub_le hm (P.Δ_pos lvl).ne'
+      simpa only [sub_add_cancel] using embedInt_encode_shift_sub_le hm hΔ
         u (e_in - shift) shift (not_not.mp he_ok))).trans
     (by simpa only [add_zero, ENNReal.coe_zero] using
       ThresholdFHE.toOuterMeasure_shift_le_zero errLaw shift herr)
+
+/-- Rewrites a real-valued slot shift `(x + z.re / Δ : ℝ)` coerced to `ℂ` as
+`(x : ℂ) + (Δ : ℂ)⁻¹ * z` whenever `z` has zero imaginary part. -/
+theorem real_embed_shift_slot_eq {x Δ : ℝ} {z : ℂ} (hz : z.im = 0) :
+    ((x + z.re / Δ : ℝ) : ℂ) = (x : ℂ) + (Δ : ℂ)⁻¹ * z := by
+  have hre : (z.re : ℂ) = z := Complex.ext rfl hz.symm
+  simp only [div_eq_inv_mul, Complex.ofReal_add, Complex.ofReal_mul, Complex.ofReal_inv, hre]
+
+/-- Reverse triangle-inequality separation in any seminormed additive group: if
+`‖w - target'‖ ≤ δ` and `ε + δ < ‖target' - target‖`, then `ε < ‖w - target‖`. -/
+theorem norm_sub_triangle_of_lt {E : Type*} [SeminormedAddGroup E] {w target target' : E}
+    {ε δ : ℝ} (hdec : ‖w - target'‖ ≤ δ) (hdev : ε + δ < ‖target' - target‖) :
+    ε < ‖w - target‖ := by
+  have htri : ‖target' - target‖ ≤ ‖w - target‖ + ‖w - target'‖ := by
+    rw [norm_sub_rev w target', add_comm]
+    exact norm_sub_le_norm_sub_add_norm_sub target' w target
+  exact lt_of_add_lt_add_right ((hdev.trans_le htri).trans_le (add_le_add_right hdec _))
 
 end Cslib.Crypto.RLWE.CKKS

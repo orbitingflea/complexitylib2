@@ -11,6 +11,7 @@ public import CslibFrontier.Crypto.Protocols.UC.Constructions.OTCompleteness.Aut
 public import CslibFrontier.Crypto.Protocols.UC.Constructions.OTCompleteness.AuthGMWFromHComAnd.HComMulReal
 public import CslibFrontier.Crypto.Protocols.UC.Constructions.OTCompleteness.AuthGMWFromHComAnd.MulOTWord
 public import CslibFrontier.Crypto.Protocols.UC.PPT.HetMultiSession
+import CslibFrontier.Tactic.EncLen
 
 /-!
 # Certified Binary Word Ports for `hComMulSimWord`
@@ -52,6 +53,11 @@ equivalence with interactive Turing machine UC [Canetti2020] is claimed.
   `hcomMulSubRoutedNetPort`, `hcomMulCompNetPort`, `hcomMulRealNetPort`:
   heterogeneous subroutine, composed network, and statically routed real network word ports for
   `hComMulSimWord` (while `hcomMulIdealNetPort` is imported from `HComMulPorts`).
+
+## Main results
+
+* `Cslib.Crypto.Protocols.UC.HComMulSimWord.length_encCheckLoopRes`: exact encoded bit length of
+  `encCheckLoopRes`.
 
 ## References
 
@@ -157,6 +163,14 @@ dec_inductive encCheckLoopRes checkLoopResDecoder checkLoopResEquiv : CheckLoopR
   | waiting
   | passed : Decoder.bits
   | failed
+
+/-- Exact encoded bit length of `encCheckLoopRes`. -/
+theorem length_encCheckLoopRes (r : CheckLoopRes) :
+    (encCheckLoopRes r).length = match r with
+      | .waiting => 1
+      | .passed ys => ys.length + 2
+      | .failed => 2 := by
+  cases r <;> rw [encCheckLoopRes_apply] <;> enc_len [encCheckLoopRes_toSum, encUnit_apply]
 
 /-! ### Certified `WordPort` interfaces -/
 

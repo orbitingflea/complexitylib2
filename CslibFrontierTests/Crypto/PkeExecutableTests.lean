@@ -577,72 +577,104 @@ theorem blum21_failure_boundaries_decide :
       show u1.val.val = 1 by decide]
     decide +kernel
 
-/-- Concrete Blum-root key extraction (`extractKeyNat`) for quadratic residue `4`,
-`+1`-nonresidue `5`, and quadratic residue `16` modulo `21 = 3 * 7`. -/
+/-- Concrete Blum-root key extraction (`extractKeyNat` and `extractKey`) for quadratic residue `4`,
+`+1`-nonresidue `5`, and quadratic residue `16` modulo `21 = 3 * 7`, together with `none`
+rejection on non-unit `0`, prime factor `3`, `-1`-Jacobi residue `2`, out-of-range `21`, non-Blum
+factors `(5, 13)`, and malformed `msk` words. -/
 theorem extractKeyNat_21_witnesses :
-    extractKeyNat 3 7 4 = (true, 16) ∧ 16 ^ 2 % 21 = 4 ∧
-    extractKeyNat 3 7 5 = (false, 4) ∧ 4 ^ 2 % 21 = (21 - 5) % 21 ∧
-    extractKeyNat 3 7 16 = (true, 4) ∧ 4 ^ 2 % 21 = 16 := by
-  decide
+    extractKeyNat 3 7 4 = some (true, 16) ∧ 16 ^ 2 % 21 = 4 ∧
+    extractKeyNat 3 7 5 = some (false, 4) ∧ 4 ^ 2 % 21 = (21 - 5) % 21 ∧
+    extractKeyNat 3 7 16 = some (true, 4) ∧ 4 ^ 2 % 21 = 16 ∧
+    extractKeyNat 3 7 0 = none ∧
+    extractKeyNat 3 7 3 = none ∧
+    extractKeyNat 3 7 2 = none ∧
+    extractKeyNat 3 7 21 = none ∧
+    extractKeyNat 5 13 4 = none ∧
+    extractKey [] 4 = none ∧
+    extractKey [true] 4 = none := by
+  decide +kernel
 
-private theorem encryptBitNat_21_4_eq (k inv res : ℕ)
+private theorem encryptBitNat_21_eq (a k inv res : ℕ) (ha : a < 21)
     (hk : (k : ZMod 21) * (inv : ZMod 21) = 1) (hklt : k < 21)
-    (hres : (encryptBit (4 : ZMod 21) (unit21 k inv hk)).val = res) :
-    encryptBitNat 21 4 k = res := by
+    (hres : (encryptBit (a : ZMod 21) (unit21 k inv hk)).val = res) :
+    encryptBitNat 21 a k = res := by
   let d21 : Cslib.Crypto.ModulusDesc :=
     ⟨3, 7, by norm_num, by norm_num, by decide, by decide, by decide⟩
-  have h := encryptBitNat_eq_encryptBit_val d21 4 (unit21 k inv hk)
+  have h := encryptBitNat_eq_encryptBit_val d21 a (unit21 k inv hk)
   have hkval : ((unit21 k inv hk : (ZMod 21)ˣ) : ZMod 21).val = k :=
     ZMod.val_natCast_of_lt hklt
-  have h4val : (4 : ZMod 21).val = 4 := by decide
-  change encryptBitNat 21 (4 : ZMod 21).val ((unit21 k inv hk : (ZMod 21)ˣ) : ZMod 21).val =
-    (encryptBit (4 : ZMod 21) (unit21 k inv hk)).val at h
-  rw [h4val, hkval, hres] at h
+  have haval : (a : ZMod 21).val = a := ZMod.val_natCast_of_lt ha
+  change encryptBitNat 21 (a : ZMod 21).val ((unit21 k inv hk : (ZMod 21)ˣ) : ZMod 21).val =
+    (encryptBit (a : ZMod 21) (unit21 k inv hk)).val at h
+  rw [haval, hkval, hres] at h
   exact h
 
 /-- Concrete CRT-boundary decryption witness for `extractKey`, `encryptBitNat`, and `decrypt` at
 `N = 21`, `a = 4`, `r = 16`: both `t = 10` and `t = 11` satisfy `jacobiSym t 21 = -1` (`m = true`),
-`t = 10` decrypts to `true`, while `t = 11` satisfies `¬ IsUnit (1 + 16 * 2 : ZMod 21)`
-(`11 * 2 ≡ 1 mod 21`) and fails to `false`. -/
+`t = 10` decrypts to `some true`, while `t = 11` satisfies `¬ IsUnit (1 + 16 * 2 : ZMod 21)`
+(`11 * 2 ≡ 1 mod 21`) and rejects with `none` rather than silently returning `some false`. -/
 theorem crt_boundary_witness_21 :
     jacobiSym 10 21 = -1 ∧
     jacobiSym 11 21 = -1 ∧
-    decrypt (extractKey (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat
-        Turing.MultiTapeTM.encNat (3, 7)) 4)
-      (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat Turing.MultiTapeTM.encNat
-        (encryptBitNat 21 4 10, encryptBitNat 21 17 1)) = true ∧
-    decrypt (extractKey (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat
-        Turing.MultiTapeTM.encNat (3, 7)) 4)
-      (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat Turing.MultiTapeTM.encNat
-        (encryptBitNat 21 4 11, encryptBitNat 21 17 1)) = false ∧
+    ((extractKey (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat
+        Turing.MultiTapeTM.encNat (3, 7)) 4).bind fun sk =>
+      decrypt sk (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat Turing.MultiTapeTM.encNat
+        (encryptBitNat 21 4 10, encryptBitNat 21 17 1))) = some true ∧
+    ((extractKey (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat
+        Turing.MultiTapeTM.encNat (3, 7)) 4).bind fun sk =>
+      decrypt sk (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat Turing.MultiTapeTM.encNat
+        (encryptBitNat 21 4 11, encryptBitNat 21 17 1))) = none ∧
     (11 : ZMod 21) * 2 = 1 ∧
     ¬ IsUnit (1 + (16 : ZMod 21) * 2) := by
   have hex : extractKey (Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat
-      Turing.MultiTapeTM.encNat (3, 7)) 4 = secretKey 21 true 16 := by
-    simp only [extractKey, Turing.MultiTapeTM.undelimit_encProd,
-      Turing.MultiTapeTM.dropDelimited_encProd, Turing.MultiTapeTM.ofBits_encNat]
-    rfl
-  have h10 : encryptBitNat 21 4 10 = 2 :=
-    encryptBitNat_21_4_eq 10 19 2 (by decide) (by decide) (by decide)
-  have h11 : encryptBitNat 21 4 11 = 19 :=
-    encryptBitNat_21_4_eq 11 2 19 (by decide) (by decide) (by decide)
-  refine ⟨by decide +kernel, by decide +kernel, ?_, ?_, by decide, ?_⟩
-  · rw [hex, h10]
-    simp only [decrypt, secretKey, encSecretKey, Turing.MultiTapeTM.undelimit_encProd,
-      Turing.MultiTapeTM.dropDelimited_encProd, Turing.MultiTapeTM.ofBits_encNat]
-    rw [decide_eq_true_eq,
-      show ((if Turing.MultiTapeTM.encBool true == [true] then 2 else encryptBitNat 21 17 1) +
-        2 * 16) % 21 = 13 from by decide]
+      Turing.MultiTapeTM.encNat (3, 7)) 4 = some (secretKey 21 true 16) := by
     decide +kernel
-  · rw [hex, h11]
-    simp only [decrypt, secretKey, encSecretKey, Turing.MultiTapeTM.undelimit_encProd,
-      Turing.MultiTapeTM.dropDelimited_encProd, Turing.MultiTapeTM.ofBits_encNat]
-    rw [decide_eq_false_iff_not,
-      show ((if Turing.MultiTapeTM.encBool true == [true] then 19 else encryptBitNat 21 17 1) +
-        2 * 16) % 21 = 9 from by decide]
+  have h10 : encryptBitNat 21 4 10 = 2 :=
+    encryptBitNat_21_eq 4 10 19 2 (by decide) (by decide) (by decide) (by decide)
+  have h11 : encryptBitNat 21 4 11 = 19 :=
+    encryptBitNat_21_eq 4 11 2 19 (by decide) (by decide) (by decide) (by decide)
+  have h17 : encryptBitNat 21 17 1 = 18 :=
+    encryptBitNat_21_eq 17 1 1 18 (by decide) (by decide) (by decide) (by decide)
+  refine ⟨by decide +kernel, by decide +kernel, ?_, ?_, by decide, ?_⟩
+  · rw [hex, Option.bind_some, h10, h17]
+    decide +kernel
+  · rw [hex, Option.bind_some, h11, h17]
     decide +kernel
   · rw [show (1 + (16 : ZMod 21) * 2) = (33 : ℕ) by norm_num, ZMod.isUnit_iff_coprime]
     decide
+
+/-- Positive and negative validation witnesses for `decrypt` and `decryptWord` at `N = 21`:
+valid `true`/`false` ciphertexts `(2, 18)` and `(5, 18)` decrypt to `some true` and `some false`
+under `secretKey 21 true 16` (and frame to `some []` on `[]` and `some [true, false]` under
+`decryptWord`), whereas zero non-units `(17 + 2 * 2) % 21 = 0`, prime-factor non-units
+`(20 + 2 * 2) % 21 = 3`, unreduced active or unused branch shifts `(2 + 21, 18)` and
+`(2, 18 + 21)`, non-canonical ciphertext/list framing, and malformed, non-unit, or even-modulus
+secret keys (including on the empty ciphertext `[]`) all reject with `none`. -/
+theorem decrypt_and_decryptWord_rejection_boundaries_21 :
+    let encPair := Turing.MultiTapeTM.encProd Turing.MultiTapeTM.encNat Turing.MultiTapeTM.encNat
+    let encFrames := Turing.MultiTapeTM.encList Turing.MultiTapeTM.encBits
+    let sk16 := secretKey 21 true 16
+    let sk2 := secretKey 21 true 2
+    decrypt sk16 (encPair (2, 18)) = some true ∧
+    decrypt sk16 (encPair (5, 18)) = some false ∧
+    decrypt sk2 (encPair (17, 1)) = none ∧
+    decrypt sk2 (encPair (20, 20)) = none ∧
+    decrypt sk16 (encPair (2 + 21, 18)) = none ∧
+    decrypt sk16 (encPair (2, 18 + 21)) = none ∧
+    decrypt sk16 [true, false, true, true] = none ∧
+    decrypt [] (encPair (2, 18)) = none ∧
+    decrypt [true] (encPair (2, 18)) = none ∧
+    decrypt (secretKey 21 false 0) (encPair (2, 18)) = none ∧
+    decryptWord sk16 [] = some [] ∧
+    decryptWord sk16 (encFrames [encPair (2, 18), encPair (5, 18)]) = some [true, false] ∧
+    decryptWord sk16 (encFrames [encPair (2, 18), encPair (19, 18)]) = none ∧
+    decryptWord sk16 [true] = none ∧
+    decryptWord [] [] = none ∧
+    decryptWord [true] [] = none ∧
+    decryptWord (secretKey 21 false 0) [] = none ∧
+    decryptWord (secretKey 21 true 3) [] = none ∧
+    decryptWord (secretKey 20 true 3) [] = none := by
+  decide +kernel
 
 section Concrete
 

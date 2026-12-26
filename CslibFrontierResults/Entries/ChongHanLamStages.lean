@@ -45,10 +45,12 @@ register_result "chong-han-lam-lightest-leaving-edge-stages" where
     Journal of the ACM 48(2), pp. 300–302 and 320–321 (https://doi.org/10.1145/375827.375847; \
     PDF of the journal article, 27 pages, SHA-256 69d3e5fe, statements read from page images), \
     and the Lean declarations joined, IsLightestLeaving, Hooks, ExitBounded, Grown, upTo, \
-    IsStaged, the nine registered theorems and exists_isStaged. The 6-point record is posted \
-    on https://github.com/cslib-community/cslib-frontier/pull/22701. Not checked: the proofs \
-    step by step, JáJá 1992, and the paper outside those pages. Confirmed faithful with the \
-    deviations stated in scope."
+    IsStaged, the nine registered theorems and exists_isStaged. The 6-point record is \
+    https://github.com/cslib-community/cslib-frontier/pull/22701#issuecomment-8083639633, \
+    and its point 5 is corrected in \
+    https://github.com/cslib-community/cslib-frontier/pull/22701#issuecomment-8084573704. \
+    Not checked: the proofs step by step, JáJá 1992, and the paper outside those pages. \
+    Confirmed faithful with the deviations stated in scope."
   scope := "Graph facts only: no machine, no time and no processor bound. The running times \
     stated in §2 (p. 301), the concurrent threads of §3 to §5 and the bounds of §6 are not \
     covered. A finite edge set S of a multigraph ends : E → Sym2 V with weights w : E → W in a \
@@ -68,10 +70,15 @@ register_result "chong-han-lam-lightest-leaving-edge-stages" where
     gives the paper's size statement on a connected graph while 2 ^ n ≤ |V|. That the stages \
     are acyclic is not a separate theorem: for injective w it is isAcyclic_msf restricted \
     along IsStaged.subset_msf. For |V| < 2 ^ (n + 1), IsStaged.joins_iff says that the first \
-    n stages join exactly the vertices that S joins (one tree on a connected graph), and \
-    IsStaged.upTo_eq_msf that for injective w they are Cslib.Multigraph.msf ends w S, a \
-    spanning forest of least weight (isSpanningForest_msf, sum_msf_le) and so the paper's \
-    unique tree T*_G when the graph is connected. IsStaged.mem_or_isLightestLeaving is \
+    n stages join exactly the vertices that S joins (one component on a connected graph), \
+    and IsStaged.upTo_eq_msf that for injective w they are Cslib.Multigraph.msf ends w S, a \
+    spanning forest (isSpanningForest_msf), of least total weight when the weights are in an \
+    ordered additive commutative monoid (sum_msf_le). On the paper's connected graphs with \
+    distinct real weights this is its tree T*_G, since the minimum spanning tree is then \
+    unique. The library proves that uniqueness for simple graphs \
+    (SimpleGraph.existsUnique_isMST_of_injOn). This entry does not prove the identification \
+    for msf ends w S: it is an argument and not a Lean statement here. \
+    IsStaged.mem_or_isLightestLeaving is \
     Lemma 2.3 for injective w and any vertex subset of a class, which contains the paper's \
     connected subtrees. IsStaged.joins_lt is the Claim for injective w: two vertices of one \
     class, each with an edge of S leaving the class, are joined by stage edges lighter than \

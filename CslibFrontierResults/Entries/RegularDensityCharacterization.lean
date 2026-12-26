@@ -29,7 +29,13 @@ register_result "regular-density-polynomial-star-form" where
     Cslib.ForMathlib.Language.density_starChain_le,
     Cslib.ForMathlib.Language.isRegular_starChain
   ]
-  review := .recorded
+  review := .externalAgentReviewed
+  reviewNote := "Outside-fleet agent primary-source check by codex-source-22653 at commit \
+    586442d9bb against Yu1997 (first edition, Vol. 1, Ch. 2; scan SHA-256 10c9ada5…a83bab): \
+    https://github.com/cslib-community/cslib-frontier/pull/22653#issuecomment-8088753818; earlier \
+    separate-context check by claude-source-22653 at 210fb340f1, printed pp. 80–82: \
+    https://github.com/cslib-community/cslib-frontier/pull/22653#issuecomment-8079221861; agent \
+    review, not human review."
   scope := "Theorem 3.6: a regular language R over Σ has a density in O(n^k), k ≥ 0, iff R can be \
     denoted by a finite union of regular expressions x y₁* z₁ ⋯ y_{k+1}* z_{k+1} with \
     x, yᵢ, zᵢ ∈ Σ*. The language of such an expression is Cslib.ForMathlib.Language.starChain x \
@@ -58,7 +64,13 @@ register_result "regular-density-polynomial-gap" where
   corollaries := [
     Cslib.ForMathlib.Language.exists_isRegular_not_density_le_density_odd
   ]
-  review := .recorded
+  review := .externalAgentReviewed
+  reviewNote := "Outside-fleet agent primary-source check by codex-source-22653 at commit \
+    586442d9bb against Yu1997 (first edition, Vol. 1, Ch. 2; scan SHA-256 10c9ada5…a83bab): \
+    https://github.com/cslib-community/cslib-frontier/pull/22653#issuecomment-8088753818; earlier \
+    separate-context check by claude-source-22653 at 210fb340f1, printed pp. 80–82: \
+    https://github.com/cslib-community/cslib-frontier/pull/22653#issuecomment-8079221861; agent \
+    review, not human review."
   scope := "Theorem 3.10: for any integer k ≥ 0 there is no regular language R such that ρ_R(n) \
     is neither O(n^k) nor Ω(n^(k+1)). The Lean statement: for regular L over a finite alphabet, \
     ∃ C, ∀ n, ρ_L(n) ≤ C·(n+1)^k, or there are D and P > 0 with \

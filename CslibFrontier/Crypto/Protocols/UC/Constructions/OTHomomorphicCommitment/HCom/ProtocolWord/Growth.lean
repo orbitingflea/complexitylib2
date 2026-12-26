@@ -10,6 +10,7 @@ module
 public import CslibFrontier.Crypto.Protocols.UC.Constructions.OTHomomorphicCommitment.HCom.ProtocolWord.Hybrid
 public import CslibFrontier.Crypto.Protocols.UC.Functionality.HomomorphicCommitment.Ports
 import CslibFrontier.Computability.Machines.Turing.MultiTape.Complexity.PolyTime.FoldBounds
+import CslibFrontier.Computability.Probabilistic.Sampling.BitString
 import CslibFrontier.Crypto.Protocols.UC.PPT.Link
 import CslibFrontier.Tactic.EncLen
 
@@ -62,17 +63,6 @@ private theorem length_of_mem_lowerWith_uniformBits {w : ℕ} {r : List Bool}
     r.length = w := by
   rw [ProbOracleComp.lowerWith_sample, ProbOracleComp.support_sample, eval_uniformBits] at h
   exact length_of_mem_support_uniformList h
-
-private theorem length_encList_of_mem_lowerWith_replicate {k w : ℕ} {rs : List (List Bool)}
-    (h : rs ∈ OracleComp.support (ProbOracleComp.lowerWith I lim
-      (ProbOracleComp.sample (OracleComp.replicate k (uniformBits w))))) :
-    (encList encBits rs).length ≤ k * (2 * w + 1) := by
-  rw [ProbOracleComp.lowerWith_sample, ProbOracleComp.support_sample,
-    ProbComp.mem_support_replicate_iff] at h
-  refine length_encList_le_mul encBits h.1.le fun r hr => ?_
-  have hr' := h.2 r hr
-  rw [eval_uniformBits] at hr'
-  exact (length_of_mem_support_uniformList hr').le
 
 end Support
 
@@ -246,7 +236,8 @@ private theorem growth_netStartCommitterSetup
     obtain ⟨_, -, hy⟩ := WordInterface.mem_lowerWith_bind_iff.mp hy
     cases WordInterface.eq_of_mem_lowerWith_pure hy
     have hr' := length_of_mem_lowerWith_uniformBits I hr
-    have hm' : _ ≤ 4 * κ * _ := length_encList_of_mem_lowerWith_replicate I hm
+    rw [ProbOracleComp.lowerWith_sample, ProbOracleComp.support_sample] at hm
+    have hm' : _ ≤ 4 * κ * _ := length_encList_of_mem_replicate_uniformBits hm
     rw [length_encHComHybridWordState, length_encHComHybridWordState, Nat.succ_mul (4 * κ)]
     dsimp only
     enc_len [hr', hm']
@@ -287,7 +278,8 @@ private theorem growth_netSendSetupChallenge
         cases WordInterface.eq_of_mem_lowerWith_pure hy
         obtain ⟨hlen, hmem⟩ := poll_ready_bound I hR hres
         have hq' : _ ≤ 4 * κ * _ := length_encList_le_mul encBits hlen hmem
-        have he' := length_encList_of_mem_lowerWith_replicate I he
+        rw [ProbOracleComp.lowerWith_sample, ProbOracleComp.support_sample] at he
+        have he' := length_encList_of_mem_replicate_uniformBits he
         enc_len [length_encHComHybridWordState, hc, hq', he']
       | aborted =>
         cases WordInterface.eq_of_mem_lowerWith_pure hy
@@ -336,13 +328,6 @@ private theorem growth_netHandle (I : WordInterface StringOTDynSpec) {lim R : �
     exact (growth_netRecvOpen κ C s ids b ok).trans (by omega)
 
 /-! ### Encoded reply length -/
-
-private theorem length_openMsg_le {ids : List ℕ} {msg : Bool × List Bool}
-    {l : List (List ℕ × (Bool × List Bool))} (h : l.lookup ids = some msg) :
-    msg.2.length ≤
-      (encList (encProd (encList encNat) (encProd encBool encBits)) l).length := by
-  obtain ⟨l₁, l₂, rfl, -⟩ := List.lookup_eq_some_iff.mp h
-  enc_len [encList_append, encList_cons]
 
 private theorem reply_ack_le (s : HComHybridWordState) :
     (encHComNetR .ack).length ≤ (encHComHybridWordState s).length := by
@@ -420,7 +405,9 @@ private theorem reply_netHandle (nq : HComNetQ)
   all_goals first
     | exact reply_ack_le _
     | rw [encHComNetR_apply]
-      try have hm := length_openMsg_le ‹_›
+      try
+        have hm := length_enc_of_lookup_eq_some (encList encNat) (encProd encBool encBits) ‹_›
+        rw [Cslib.Encoding.length_encProd, length_encBool, encBits_apply] at hm
       enc_len [encHComNetR_toSum, length_encHComHybridWordState, length_encBool, *]
 
 private theorem reply_stepParty (i : Fin 2) (x : HComInput) :

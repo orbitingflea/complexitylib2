@@ -28,7 +28,12 @@ register_result "solid-codes-size-lower-bound" where
     Cslib.Language.isSolid_zeroRunCode,
     Cslib.Language.pow_le_ncard_zeroRunCode
   ]
-  review := .recorded
+  review := .agentReviewed
+  reviewNote := "Separate-context agent primary-source check by claude-source-solidlower at main \
+    commit d5a2cc2fb7 against JurgensenKonstantinidis1997 (first edition, Vol. 1, Ch. 8; scan \
+    SHA-256 10c9ada5…a83bab), printed pp. 552–555 and 590 from rendered page images: \
+    https://github.com/cslib-community/cslib-frontier/pull/22827#issuecomment-8089922209; agent \
+    review, not human review."
   scope := "Proves the asymptotic lower bound `μ_solid(n) ≳ rⁿ ln r / (n r^(r/(r-1)))` of \
     Theorem 11.4, where `f ≳ g` means `liminf f(n)/g(n) ≥ 1` (p. 590): over an alphabet of \
     size `r > 1`, for every `ε > 0` and all large `n` there is a solid code (`IsSolid`) of \

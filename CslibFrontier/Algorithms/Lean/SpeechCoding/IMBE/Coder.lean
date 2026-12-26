@@ -24,7 +24,7 @@ all the other coefficients through uniform quantizers. This module defines the c
 error of the decoded residuals.
 
 The prediction of the amplitudes from the previous frame, equations (52) to (57) and (75) to (79),
-is not included.
+is in `CslibFrontier.Algorithms.Lean.SpeechCoding.IMBE.Prediction`.
 
 ## Main definitions
 

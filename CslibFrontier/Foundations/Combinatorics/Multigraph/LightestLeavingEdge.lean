@@ -9,6 +9,7 @@ module
 
 public import CslibFrontier.Foundations.Combinatorics.Multigraph.MinimumSpanningForest
 public import Mathlib.Data.Set.Card
+import Mathlib.Data.Set.Card.Arithmetic
 
 /-!
 # Forests grown by lightest leaving edges
@@ -94,6 +95,11 @@ theorem joins_of_mem_joined {B : Set E} {v x y : V} (hx : x ∈ joined ends B v)
     (hy : y ∈ joined ends B v) : Joins ends B x y :=
   (Joins.symm hx).trans hy
 
+/-- Joined vertices have the same tree. -/
+theorem joined_eq_of_joins {B : Set E} {u v : V} (h : Joins ends B u v) :
+    joined ends B u = joined ends B v :=
+  Set.ext fun _ => ⟨fun hx => Joins.trans h.symm hx, fun hx => Joins.trans h hx⟩
+
 /-- An edge of `B` does not leave a tree of `B`. -/
 theorem notMem_edgeCut_joined {B : Set E} {e : E} (he : e ∈ B) (v : V) :
     e ∉ (toGraph ends).edgeCut (joined ends B v) := by
@@ -119,6 +125,32 @@ theorem joined_union_eq {B C : Set E} {v : V}
   obtain ⟨e, he | he, hcut⟩ := Joins.exists_mem_edgeCut hx (mem_joined_self B v) hxv
   · exact notMem_edgeCut_joined he v hcut
   · exact h e he hcut
+
+/-- An edge whose ends are not joined leaves the tree of its first end. -/
+theorem mem_edgeCut_joined {B : Set E} {e : E} {x y : V} (hxy : ends e = s(x, y))
+    (h : ¬Joins ends B x y) : e ∈ (toGraph ends).edgeCut (joined ends B x) :=
+  Graph.mem_edgeCut_iff.2 ⟨x, y, hxy, mem_joined_self B x, h⟩
+
+/-- An edge leaving a tree has an end in the tree that is not joined to its other end. -/
+theorem exists_ends_of_mem_edgeCut_joined {B : Set E} {e : E} {v : V}
+    (h : e ∈ (toGraph ends).edgeCut (joined ends B v)) :
+    ∃ a b, ends e = s(a, b) ∧ Joins ends B v a ∧ ¬Joins ends B a b := by
+  obtain ⟨a, b, hab, ha, hb⟩ := Graph.mem_edgeCut_iff.1 h
+  exact ⟨a, b, hab, ha, fun hj => hb (Joins.trans ha hj)⟩
+
+/-- Pairwise unjoined vertices whose trees have at least `g` vertices and lie in `P`
+number at most `|P| / g`: their trees are disjoint subsets of `P`. -/
+theorem card_mul_le_encard_of_not_joins {ι : Type*} (s : Finset ι) (r : ι → V) {B : Set E}
+    {g : ℕ} {P : Set V} (hsep : ∀ i ∈ s, ∀ j ∈ s, i ≠ j → ¬Joins ends B (r i) (r j))
+    (hsize : ∀ i ∈ s, (g : ℕ∞) ≤ (joined ends B (r i)).encard)
+    (hsub : ∀ i ∈ s, joined ends B (r i) ⊆ P) : ((#s * g : ℕ) : ℕ∞) ≤ P.encard := by
+  have hdisj : (s : Set ι).PairwiseDisjoint fun i => joined ends B (r i) := fun i hi j hj hij =>
+    Set.disjoint_left.2 fun _ hxi hxj => hsep i hi j hj hij (Joins.trans hxi (Joins.symm hxj))
+  calc ((#s * g : ℕ) : ℕ∞) = ∑ _i ∈ s, (g : ℕ∞) := by simp
+    _ ≤ ∑ i ∈ s, (joined ends B (r i)).encard := Finset.sum_le_sum hsize
+    _ = (⋃ i ∈ (s : Set ι), joined ends B (r i)).encard := by
+        rw [s.finite_toSet.encard_biUnion hdisj, finsum_mem_coe_finset]
+    _ ≤ P.encard := Set.encard_le_encard (Set.iUnion₂_subset hsub)
 
 variable [LinearOrder W] {w : E → W} {S : Finset E}
 
@@ -429,8 +461,7 @@ theorem Grown.union {B B' : Set E} {k : ℕ} (hB : Grown ends S B k) (hS : B' �
   obtain ⟨x, y, hxy, hx, hy⟩ := Graph.mem_edgeCut_iff.1 hcut
   obtain ⟨e, he, hecut⟩ := closed
   have sizeY : (k : ℕ∞) ≤ (joined ends B y).encard := hB.le_encard (hS hg)
-    (Graph.mem_edgeCut_iff.2 ⟨y, x, hxy.trans Sym2.eq_swap, mem_joined_self B y,
-      fun h => hy (Joins.trans hx (Joins.symm h))⟩)
+    (mem_edgeCut_joined (hxy.trans Sym2.eq_swap) fun h => hy (Joins.trans hx (Joins.symm h)))
   have disjoint : Disjoint (joined ends B v) (joined ends B y) :=
     Set.disjoint_left.2 fun z hz hyz => hy (Joins.trans hz (Joins.symm hyz))
   have sub : joined ends B v ∪ joined ends B y ⊆ joined ends (B ∪ B') v := by
@@ -455,8 +486,7 @@ theorem Grown.joins_iff [Finite V] {B : Set E} {k : ℕ} (hB : Grown ends S B k)
   obtain ⟨x, y, hxy, hx, hy⟩ := Graph.mem_edgeCut_iff.1 hcut
   have hu : k ≤ (joined ends B u).ncard := hB.le_ncard he hcut
   have hy' : k ≤ (joined ends B y).ncard := hB.le_ncard he
-    (Graph.mem_edgeCut_iff.2 ⟨y, x, hxy.trans Sym2.eq_swap, mem_joined_self B y,
-      fun h => hy (Joins.trans hx (Joins.symm h))⟩)
+    (mem_edgeCut_joined (hxy.trans Sym2.eq_swap) fun h => hy (Joins.trans hx (Joins.symm h)))
   have hdisj : Disjoint (joined ends B u) (joined ends B y) :=
     Set.disjoint_left.2 fun z hz hyz => hy (Joins.trans hz (Joins.symm hyz))
   have hle := Set.ncard_le_card (joined ends B u ∪ joined ends B y)
@@ -518,6 +548,20 @@ variable {B : ℕ → Set E} {n : ℕ}
 
 theorem mono (h : IsStaged ends w S B n) {k : ℕ} (hk : k ≤ n) : IsStaged ends w S B k :=
   ⟨fun i hi => h.hooks i (hi.trans_le hk), fun i v hi => h.covers i v (hi.trans_le hk)⟩
+
+/-- The first `n` stages, with a set that hooks and covers as stage `n + 1`, are the first
+`n + 1` stages. -/
+theorem succ (h : IsStaged ends w S B n) (hooks : Hooks ends w S (upTo B n) (B (n + 1)))
+    (covers : ∀ v, (joined ends (upTo B n) v).encard < (2 ^ (n + 1) : ℕ) →
+      (∃ e ∈ S, e ∈ (toGraph ends).edgeCut (joined ends (upTo B n) v)) →
+      ∃ g ∈ B (n + 1), IsLightestLeaving ends w S (joined ends (upTo B n) v) g) :
+    IsStaged ends w S B (n + 1) where
+  hooks i hi := by
+    rcases Nat.lt_succ_iff_lt_or_eq.1 hi with hi | rfl
+    exacts [h.hooks i hi, hooks]
+  covers i v hi := by
+    rcases Nat.lt_succ_iff_lt_or_eq.1 hi with hi | rfl
+    exacts [h.covers i v hi, covers v]
 
 /-- The stages select edges of the minimum spanning forest: the first half of the
 invariant of [ChongHanLam2001], p. 301. -/
@@ -584,8 +628,8 @@ theorem le_ncard_joined [Finite V] (h : IsStaged ends w S B n) (hS : ∀ u v, Jo
   exact hn
 
 /-- Once `2 ^ (n + 1)` exceeds the number of vertices, the first `n` stages join exactly
-the vertices that `S` joins: one tree on a connected graph, as in [ChongHanLam2001],
-p. 301. -/
+the vertices that `S` joins: one component on a connected graph, as in
+[ChongHanLam2001], p. 301. -/
 theorem joins_iff [Finite V] (h : IsStaged ends w S B n) (hn : Nat.card V < 2 ^ (n + 1))
     {u v : V} : Joins ends (upTo B n) u v ↔ Joins ends S u v :=
   h.grown.joins_iff (by rwa [pow_succ, Nat.mul_comm] at hn) fun _ he =>

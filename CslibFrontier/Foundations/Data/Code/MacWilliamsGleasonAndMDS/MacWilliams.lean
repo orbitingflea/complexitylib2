@@ -8,6 +8,7 @@ module
 -- upstream: candidate
 
 public import CslibFrontier.Init
+public import CslibFrontier.Foundations.Algebra.Polynomial.Krawtchouk
 public import CslibFrontier.Foundations.LinearAlgebra.Matrix.DotProductOrthogonal
 public import Mathlib.Algebra.MvPolynomial.Eval
 public import Mathlib.Data.Matrix.Mul
@@ -31,10 +32,13 @@ finite fields `F` (prime or extension).
 * `Cslib.Code.MacWilliamsGleason.vecHammingDist`: computable Hamming distance on `Fin n → α`.
 * `Cslib.Code.MacWilliamsGleason.weightCount`: number `A_w(C)` of codewords of weight `w`.
 * `Cslib.Code.MacWilliamsGleason.homWeightEnum`: homogeneous weight enumerator in `ℤ[X, Y]`.
-* `Cslib.Code.MacWilliamsGleason.krawtchoukInt`: integer `q`-ary Krawtchouk polynomial value.
+* `Cslib.Code.MacWilliamsGleason.krawtchoukInt`: integer `q`-ary Krawtchouk polynomial value,
+  valid for all `q n k w : ℕ` (including `w > n`).
 
 ## Main results
 
+* `Cslib.Code.MacWilliamsGleason.intCast_krawtchoukInt`: agreement of `(krawtchoukInt q n k w : K)`
+  with `(Polynomial.krawtchoukPoly K (q : K) n k).eval (w : K)` over any characteristic-zero field.
 * `Cslib.Code.MacWilliamsGleason.macwilliams_homWeightEnum`: all-finite-field homogeneous
   MacWilliams identity `|C| · W_{C^⊥}(X, Y) = W_C(X + (q - 1)Y, X - Y)` in `ℤ[X, Y]`.
 * `Cslib.Code.MacWilliamsGleason.macwilliams_weightCount_krawtchouk`: coefficientwise Krawtchouk
@@ -91,11 +95,46 @@ universe u
       MvPolynomial.X 0 ^ (n - w) * MvPolynomial.X 1 ^ w
 
 /-- Integer `q`-ary Krawtchouk value
-`K_k(w; n, q) = ∑_{j=0}^k (-1)^j (q - 1)^{k - j} C(w, j) C(n - w, k - j)`. -/
+`K_k(w; n, q) = ∑_{j=0}^k (-1)^j (q - 1)^{k - j} C(w, j) C(n - w, k - j)`, valid for all
+`q n k w : ℕ` (including `w > n`, using `Ring.choose` on `(n : ℤ) - (w : ℤ)`). -/
 @[expose] def krawtchoukInt (q n k w : ℕ) : ℤ :=
   ∑ j ∈ range (k + 1),
     (-1 : ℤ) ^ j * ((q : ℤ) - 1) ^ (k - j) *
-      (w.choose j : ℤ) * ((n - w).choose (k - j) : ℤ)
+      (w.choose j : ℤ) * Ring.choose ((n : ℤ) - (w : ℤ)) (k - j)
+
+/-- Casting `krawtchoukInt q n k w` to any characteristic-zero field `K` equals evaluating
+`Polynomial.krawtchoukPoly K (q : K) n k` at `(w : K)`, for all `q n k w : ℕ`. -/
+@[simp] theorem intCast_krawtchoukInt {K : Type*} [Field K] [CharZero K] (q n k w : ℕ) :
+    (krawtchoukInt q n k w : K) = (Polynomial.krawtchoukPoly K (q : K) n k).eval (w : K) := by
+  have hchoose (m : ℤ) (r : ℕ) :
+      ((Ring.choose m r : ℤ) : K) = (Polynomial.binomPoly K r).eval (m : K) := by
+    rw [Cslib.ForMathlib.Polynomial.eval_binomPoly_eq_ringChoose]
+    exact Ring.map_choose (Int.castRingHom K) m r
+  simp only [krawtchoukInt, Polynomial.krawtchoukPoly, Int.cast_sum, Int.cast_mul, Int.cast_pow,
+    Int.cast_neg, Int.cast_one, Int.cast_sub, Int.cast_natCast, Polynomial.eval_finsetSum,
+    Polynomial.eval_mul, Polynomial.eval_C, Polynomial.eval_comp, Polynomial.eval_sub,
+    Polynomial.eval_X, Polynomial.eval_binomPoly_natCast_of_charZero, hchoose]
+
+/-- When `w ≤ n`, `krawtchoukInt q n k w` reduces to the natural-number binomial formula,
+agreeing with `Polynomial.eval_krawtchoukPoly_natCast`. -/
+theorem krawtchoukInt_eq_sum_of_le (q : ℕ) {n w : ℕ} (hw : w ≤ n) (k : ℕ) :
+    krawtchoukInt q n k w =
+      ∑ j ∈ range (k + 1),
+        (-1 : ℤ) ^ j * ((q : ℤ) - 1) ^ (k - j) *
+          (w.choose j : ℤ) * ((n - w).choose (k - j) : ℤ) := by
+  simp only [krawtchoukInt, ← Nat.cast_sub hw, Ring.choose_natCast]
+
+private example :
+    krawtchoukInt 2 2 1 3 = -4 ∧
+    krawtchoukInt 3 2 2 4 = 34 ∧
+    (krawtchoukInt 2 2 1 3 : ℚ) = (Polynomial.krawtchoukPoly ℚ (2 : ℚ) 2 1).eval (3 : ℚ) ∧
+    (krawtchoukInt 2 5 2 3 : ℚ) =
+      ∑ j ∈ range 3,
+        (-1 : ℚ) ^ j * ((2 : ℚ) - 1) ^ (2 - j) * ((3 : ℕ).choose j : ℚ) *
+          (((5 - 3 : ℕ).choose (2 - j) : ℕ) : ℚ) := by
+  refine ⟨by decide, by decide, by simp, ?_⟩
+  rw [intCast_krawtchoukInt, Polynomial.eval_krawtchoukPoly_natCast ((2 : ℕ) : ℚ) (by decide) 2]
+  simp only [Nat.cast_ofNat]
 
 /-- A word has Hamming weight `0` if and only if it is the zero word. -/
 theorem vecHammingWeight_eq_zero_iff {α : Type*} [Zero α] [DecidableEq α] {n : ℕ}
@@ -400,13 +439,14 @@ private theorem coeff_one_add_C_mul_X_pow (c : ℤ) (m i : ℕ) :
   · rfl
   · rw [Nat.choose_eq_zero_of_lt (by omega), Nat.cast_zero, mul_zero]
 
-private theorem coeff_pow_mul_pow_eq_krawtchoukInt (q n k w : ℕ) :
+private theorem coeff_pow_mul_pow_eq_krawtchoukInt (q : ℕ) {n w : ℕ} (hw : w ≤ n) (k : ℕ) :
     ((1 - Polynomial.X : Polynomial ℤ) ^ w *
       (1 + Polynomial.C ((q : ℤ) - 1) * Polynomial.X) ^ (n - w)).coeff k =
       krawtchoukInt q n k w := by
   rw [show (1 - Polynomial.X : Polynomial ℤ) = 1 + Polynomial.C (-1) * Polynomial.X by
       simp [sub_eq_add_neg],
-    Polynomial.coeff_mul, Finset.Nat.sum_antidiagonal_eq_sum_range_succ_mk, krawtchoukInt]
+    Polynomial.coeff_mul, Finset.Nat.sum_antidiagonal_eq_sum_range_succ_mk,
+    krawtchoukInt_eq_sum_of_le q hw k]
   refine sum_congr rfl fun j _ => ?_
   rw [coeff_one_add_C_mul_X_pow, coeff_one_add_C_mul_X_pow]
   ring
@@ -437,8 +477,8 @@ theorem macwilliams_weightCount_krawtchouk {F : Type u} [Field F] [Fintype F] [D
       · rfl
       · rw [weightCount_eq_zero_of_gt (orthogonal C) (by omega), Nat.cast_zero, mul_zero],
     hm]
-  refine sum_congr rfl fun w _ => ?_
+  refine sum_congr rfl fun w hw => ?_
   rw [mul_assoc, Polynomial.coeff_C_mul, ← map_sub, mul_comm ((1 + _) ^ _),
-    coeff_pow_mul_pow_eq_krawtchoukInt]
+    coeff_pow_mul_pow_eq_krawtchoukInt _ (Nat.lt_succ_iff.mp (mem_range.mp hw))]
 
 end Cslib.Code.MacWilliamsGleason

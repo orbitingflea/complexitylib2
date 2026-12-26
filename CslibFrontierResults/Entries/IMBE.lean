@@ -9,6 +9,7 @@ module
 
 import CslibFrontierResults.Registry
 import CslibFrontier.Algorithms.Lean.SpeechCoding.IMBE.Coder
+import CslibFrontier.Algorithms.Lean.SpeechCoding.IMBE.Prediction
 
 /-!
 # The IMBE speech coder
@@ -78,3 +79,35 @@ register_result "imbe-spectral-amplitudes" where
     standard has 9 to 56. The order of the coefficients is corrected as in the entry on the bit \
     allocation, for equation (72) as for (64). The prediction from the previous frame, the other \
     parameters of the frame, the analysis and the synthesis are not included."
+
+register_result "imbe-prediction-recovery" where
+  title := "The Project 25 IMBE decoder recovers from errors in the spectral amplitudes"
+  topic := "signal processing"
+  original := true
+  sources := [
+    { paper := TIA102BABA,
+      theorem := "Equations (52) to (57) and (75) to (79) (definitions)",
+      locator := "Section 6.3, pp. 26-27; Section 6.4.2, p. 35" }
+  ]
+  theorems := [
+    Cslib.IMBE.abs_logAmplitudes_sub_le
+  ]
+  corollaries := [
+    Cslib.IMBE.abs_logAmplitudes_sub_le_pow
+  ]
+  review := .agentReviewed
+  reviewNote := "Independent non-author agent fable-source-checker-153 (Claude Fable 5.2, \
+    authoring fleet, not human review), in a context separate from the code review, checked \
+    the definitions on 2026-12-26 against TIA-102.BABA, read as page images, and tested the \
+    bound of the corollary numerically with its own implementation. Accepted deviations: real \
+    numbers, any number of harmonics from one, and any first frame. Evidence: \
+    https://github.com/cslib-community/cslib-frontier/pull/22832#issuecomment-8090051815"
+  scope := "The prediction of the logarithms of the spectral amplitudes of a frame from those of \
+    the previous frame. The definitions are those of the standard, which does not state the \
+    results. The theorem compares two decoders that start with logarithms that differ by at \
+    most e and then receive the same prediction residuals. After t frames their logarithms \
+    differ by at most 2 e times the product of the prediction coefficients of these frames. The \
+    corollary bounds the product by 0.7 to the power t. The number of harmonics may change in \
+    every frame, but it is the same for both decoders, also in the first frame. The logarithms \
+    are real numbers. The repetition of frames with too many errors, the enhancement of the \
+    amplitudes and the coding of the residuals are not included."

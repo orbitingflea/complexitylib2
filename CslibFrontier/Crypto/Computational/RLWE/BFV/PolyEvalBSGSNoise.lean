@@ -12,11 +12,11 @@ public import CslibFrontier.Crypto.Game
 public import CslibFrontier.Init
 public import Mathlib.Probability.Moments.SubGaussian
 
-import CslibFrontier.Crypto.Computational.RLWE.KeySwitch.Noise
+import CslibFrontier.Crypto.Computational.RLWE.GamePeel
 import CslibFrontier.Crypto.Computational.RLWE.SubGaussian
 import CslibFrontier.Crypto.Computational.RLWE.ThresholdFHE.Noise
 import CslibFrontier.Crypto.Game.Eval
-import CslibFrontier.Probability.PMF.EventBind
+import CslibFrontier.Foundations.Analysis.SpecialFunctions.ExpBounds
 import CslibFrontier.Probability.Product.SubGaussian
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
@@ -149,69 +149,7 @@ plaintext rings (`d = 0 ∨ t = 1`), skips relinearization-key sampling when
     pure (decide (decrypt t (0 : Negacyclic (ZMod q) d)
       (bfvPolyEvalBSGS t b ℓ emptyRLK k r f.coeff (trivialCt t 0)) ≠ out))
 
-/-! ### 2. Private Tail-Peel and Active-Regime Helpers -/
-
-private theorem toOuterMeasure_active_bind_le {d q ℓ b B_s B_in B_ksk k r : ℕ} [NeZero q]
-    (secretLaw inErrLaw rlkErrLaw : PMF (Negacyclic ℤ d))
-    (ev : Set Bool) (δ_s δ_in δ_ksk : ℝ≥0)
-    (hs : 2 < k ∨ (0 < k ∧ 0 < r) →
-      secretLaw.toOuterMeasure {s | ¬ ∀ i, |s.coeffs i| ≤ (B_s : ℤ)} ≤ δ_s)
-    (hin : inErrLaw.toOuterMeasure {e | ¬ ∀ i, |e.coeffs i| ≤ (B_in : ℤ)} ≤ δ_in)
-    (hksk : 2 < k ∨ (0 < k ∧ 0 < r) →
-      rlkErrLaw.toOuterMeasure {e | ¬ ∀ i, |e.coeffs i| ≤ (B_ksk : ℤ)} ≤ δ_ksk)
-    (pred : Negacyclic ℤ d → KeySwitchKey d q ℓ → Negacyclic (ZMod q) d →
-      Negacyclic ℤ d → Bool)
-    (hgood : ∀ s rlk a e_in,
-      (2 < k ∨ (0 < k ∧ 0 < r) → ∀ i, |s.coeffs i| ≤ (B_s : ℤ)) →
-      (2 < k ∨ (0 < k ∧ 0 < r) → ∃ e_rlk : Fin ℓ → Negacyclic ℤ d,
-        IsKSK b (castPoly s) (castPoly s ^ 2) rlk e_rlk ∧
-        ∀ j i, |(e_rlk j).coeffs i| ≤ (B_ksk : ℤ)) →
-      (∀ i, |e_in.coeffs i| ≤ (B_in : ℤ)) →
-      pred s rlk a e_in ∉ ev) :
-    (if 2 < k ∨ (0 < k ∧ 0 < r) then
-      secretLaw.bind fun s =>
-        (kskLaw ℓ b (rlkErrLaw.map (castPoly (q := q)))
-          (castPoly s) (castPoly s ^ 2)).bind fun rlk =>
-          (PMF.uniformOfFintype (Negacyclic (ZMod q) d)).bind fun a =>
-            inErrLaw.map fun e_in => pred s rlk a e_in
-    else
-      secretLaw.bind fun s =>
-        (PMF.uniformOfFintype (Negacyclic (ZMod q) d)).bind fun a =>
-          inErrLaw.map fun e_in => pred s ⟨fun _ => ⟨0, 0⟩⟩ a e_in).toOuterMeasure ev ≤
-      ((δ_in + if 2 < k ∨ (0 < k ∧ 0 < r) then δ_s + (ℓ : ℝ≥0) * δ_ksk else 0 : ℝ≥0) :
-        ℝ≥0∞) := by
-  have hinner (s rlk) (hs' : 2 < k ∨ (0 < k ∧ 0 < r) → ∀ i, |s.coeffs i| ≤ (B_s : ℤ))
-      (hrlk' : 2 < k ∨ (0 < k ∧ 0 < r) → ∃ e_rlk : Fin ℓ → Negacyclic ℤ d,
-        IsKSK b (castPoly s) (castPoly s ^ 2) rlk e_rlk ∧
-        ∀ j i, |(e_rlk j).coeffs i| ≤ (B_ksk : ℤ)) :
-      ((PMF.uniformOfFintype (Negacyclic (ZMod q) d)).bind fun a =>
-        inErrLaw.map fun e_in => pred s rlk a e_in).toOuterMeasure ev ≤ (δ_in : ℝ≥0∞) := by
-    refine PMF.toOuterMeasure_bind_le _ _ _ fun a => ?_
-    rw [← PMF.bind_pure_comp]
-    simpa only [add_zero] using
-      ThresholdFHE.toOuterMeasure_bind_tail_le inErrLaw (PMF.pure ∘ pred s rlk a) _ ev (err := 0)
-        hin fun e_in he' => by
-          simp only [Function.comp_apply, PMF.toOuterMeasure_pure_apply,
-            ite_eq_right (hgood s rlk a e_in hs' hrlk' he'), zero_le]
-  by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
-  · simp only [hmul, ↓reduceIte]
-    rw [add_comm δ_in, add_assoc]
-    exact ThresholdFHE.toOuterMeasure_bind_tail_le secretLaw _ _ ev (hs hmul) fun s hs' =>
-      toOuterMeasure_kskLaw_bind_le rlkErrLaw (castPoly s) (castPoly s ^ 2) (hksk hmul) ev _
-        (errRest := δ_in) fun rlk hrlk' => hinner s rlk (fun _ => hs') (fun _ => hrlk')
-  · simp only [hmul, ↓reduceIte, add_zero]
-    exact PMF.toOuterMeasure_bind_le secretLaw _ _ fun s =>
-      hinner s ⟨fun _ => ⟨0, 0⟩⟩ (fun h => absurd h hmul) (fun h => absurd h hmul)
-
-private theorem not_deg_of_eval₂_ne {d t : ℕ} {f : Polynomial ℤ} {m₁ m₂ : Negacyclic (ZMod t) d}
-    (hne : f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m₁ ≠
-      f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m₂) :
-    ¬ (d = 0 ∨ t = 1) := by
-  rintro (rfl | rfl)
-  · exact hne (Negacyclic.ext (funext fun i => Fin.elim0 i))
-  · exact hne (Negacyclic.ext (funext fun _ => Subsingleton.elim _ _))
-
-/-! ### 3. Tail-Union Bound, Sub-Gaussian Specialization, and Exact `= 1` Sharpness -/
+/-! ### 2. Tail-Union Bound, Sub-Gaussian Specialization, and Exact `= 1` Sharpness -/
 
 /-- Sharp tail-union bound for `bfvPolyEvalBSGSDecodeErrorGame`: returns `0` at `d = 0 ∨ t = 1`,
 drops `δ_in` when `¬ (1 < k * 2 ^ r)`, and drops `δ_s + ℓ * δ_ksk` when
@@ -244,26 +182,29 @@ theorem succProbability_bfvPolyEvalBSGSDecodeErrorGame_le {d t q : ℕ} [NeZero 
       rintro rfl
       simp at h1k
     refine Game.succProbability_le_of_toOuterMeasure_true_le ?_
-    have hact := toOuterMeasure_active_bind_le (q := q) (ℓ := ℓ) (b := b)
-      (B_s := B_s) (B_in := B_in) (B_ksk := B_ksk) (k := k) (r := r)
-      secretLaw inErrLaw rlkErrLaw {true} δ_s δ_in δ_ksk (hs hdeg) (hin hdeg h1k) (hksk hdeg)
-      (fun s rlk a e_in => decide (decrypt t (castPoly s)
-        (bfvPolyEvalBSGS t b ℓ rlk k r f.coeff (encrypt t (castPoly s) a e_in m)) ≠
-        f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m))
-      fun s rlk a e_in hs' hrlk' he' => by
-        by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
-        · obtain ⟨e_rlk, hk, he_bd⟩ := hrlk' hmul
-          have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s B_in k r f (hsupp hdeg)
-            (hq_decomp hdeg) s (fun _ => hs' hmul) rlk e_rlk (fun _ => hk) (fun _ => he_bd)
-            (encrypt t (castPoly s) a e_in m) m
-            (fun _ => ⟨e_in, phase_encrypt t (castPoly s) a e_in m, he'⟩) (hdec hdeg hk0)
-          simp [hok]
-        · have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s B_in k r f (hsupp hdeg)
-            (fun h => absurd h hmul) s (fun h => absurd h hmul) rlk (fun _ => 0)
-            (fun h => absurd h hmul) (fun h => absurd h hmul)
-            (encrypt t (castPoly s) a e_in m) m
-            (fun _ => ⟨e_in, phase_encrypt t (castPoly s) a e_in m, he'⟩) (hdec hdeg hk0)
-          simp [hok]
+    rw [add_comm]
+    have hact := toOuterMeasure_rlkCond_bind_le (q := q) (ℓ := ℓ) (b := b)
+      (B_s := B_s) (B_ksk := B_ksk) (2 < k ∨ (0 < k ∧ 0 < r))
+      secretLaw rlkErrLaw {true} δ_s δ_ksk δ_in (hs hdeg) (fun hr _ => hksk hdeg hr)
+      (fun s rlk => (PMF.uniformOfFintype (Negacyclic (ZMod q) d)).bind fun a =>
+        inErrLaw.map fun e_in => decide (decrypt t (castPoly s)
+          (bfvPolyEvalBSGS t b ℓ rlk k r f.coeff (encrypt t (castPoly s) a e_in m)) ≠
+          f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m))
+      fun s rlk hs' hrlk' =>
+        toOuterMeasure_encMap_le inErrLaw {true} (hin hdeg h1k) _ fun a e_in he' => by
+          by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
+          · obtain ⟨e_rlk, hk, he_bd⟩ := hrlk' hmul
+            have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s B_in k r f (hsupp hdeg)
+              (hq_decomp hdeg) s (fun _ => hs' hmul) rlk e_rlk (fun _ => hk) (fun _ => he_bd)
+              (encrypt t (castPoly s) a e_in m) m
+              (fun _ => ⟨e_in, phase_encrypt t (castPoly s) a e_in m, he'⟩) (hdec hdeg hk0)
+            simp [hok]
+          · have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s B_in k r f (hsupp hdeg)
+              (fun h => absurd h hmul) s (fun h => absurd h hmul) rlk (fun _ => 0)
+              (fun h => absurd h hmul) (fun h => absurd h hmul)
+              (encrypt t (castPoly s) a e_in m) m
+              (fun _ => ⟨e_in, phase_encrypt t (castPoly s) a e_in m, he'⟩) (hdec hdeg hk0)
+            simp [hok]
     by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
     · simpa only [bfvPolyEvalBSGSDecodeErrorGame, hdeg, hmul, h1k, ↓reduceIte] using hact
     · simpa only [bfvPolyEvalBSGSDecodeErrorGame, hdeg, hmul, h1k, ↓reduceIte, add_zero] using hact
@@ -275,10 +216,9 @@ theorem succProbability_bfvPolyEvalBSGSDecodeErrorGame_le {d t q : ℕ} [NeZero 
     · subst hk0
       have hf0 : f = 0 := AddMonoidAlgebra.ext (Finsupp.ext fun i =>
         hsupp hdeg i (by simp only [zero_mul, Nat.zero_le]))
-      have hok : decrypt t (0 : Negacyclic (ZMod q) d)
-          (bfvPolyEvalBSGS t b ℓ ⟨fun _ => ⟨0, 0⟩⟩ 0 r f.coeff (trivialCt t 0)) =
+      have hok : decrypt t (0 : Negacyclic (ZMod q) d) (trivialCt t 0) =
           f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m := by
-        rw [bfvPolyEvalBSGS_zero, hf0, Polynomial.eval₂_zero]
+        rw [hf0, Polynomial.eval₂_zero]
         ext i
         simp [decrypt, phase_trivialCt, ZMod.modulusSwitch]
       simp [bfvPolyEvalBSGSDecodeErrorGame, hdeg, Game.succProbability, hok]
@@ -363,7 +303,7 @@ theorem succProbability_bfvPolyEvalBSGSDecodeErrorGame_shift_eq_one
     (bfvPolyEvalBSGSDecodeErrorGame q b ℓ k r f secretLaw (inErrLaw.map (· + e_shift))
       rlkErrLaw m).succProbability = 1 := by
   intro e_shift
-  have hdeg : ¬ (d = 0 ∨ t = 1) := not_deg_of_eval₂_ne hne
+  have hdeg : ¬ (d = 0 ∨ t = 1) := not_deg_of_ne hne
   have h1k : 1 < k * 2 ^ r := by
     by_contra hle
     have hconst : f = Polynomial.C (f.coeff 0) := AddMonoidAlgebra.ext (Finsupp.ext fun i => by
@@ -372,35 +312,37 @@ theorem succProbability_bfvPolyEvalBSGSDecodeErrorGame_shift_eq_one
       | succ i => rw [Polynomial.coeff_C_succ, hsupp (i + 1) (by omega)])
     exact hne (by rw [hconst, Polynomial.eval₂_C, Polynomial.eval₂_C])
   refine Game.succProbability_eq_one_of_toOuterMeasure_false_zero ?_
-  have hzero := toOuterMeasure_active_bind_le (q := q) (ℓ := ℓ) (b := b)
-    (B_s := B_s) (B_in := B_in) (B_ksk := B_ksk) (k := k) (r := r)
-    secretLaw inErrLaw rlkErrLaw {false} 0 0 0
+  have hzero := toOuterMeasure_rlkCond_bind_le (q := q) (ℓ := ℓ) (b := b)
+    (B_s := B_s) (B_ksk := B_ksk) (2 < k ∨ (0 < k ∧ 0 < r))
+    secretLaw rlkErrLaw {false} 0 0 0
     (fun hmul => ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp (hs_supp hmul))
-    (ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp hin_supp)
-    (fun hmul => ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp (hksk_supp hmul))
-    (fun s rlk a e_in => decide (decrypt t (castPoly s)
-      (bfvPolyEvalBSGS t b ℓ rlk k r f.coeff (encrypt t (castPoly s) a (e_in + e_shift) m)) ≠
-      f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m))
-    fun s rlk a e_in hs' hrlk' he' => by
-      have hph := phase_encrypt_add_shift (castPoly (q := q) s) a e_in he' m δm
-      by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
-      · obtain ⟨e_rlk, hk, he_bd⟩ := hrlk' hmul
-        have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s (B_in + q % t) k r f hsupp
-          hq_decomp s (fun _ => hs' hmul) rlk e_rlk (fun _ => hk) (fun _ => he_bd)
-          (encrypt t (castPoly s) a (e_in + e_shift) m) (m + δm) (fun _ => ⟨_, hph⟩) hdec
-        simp [hok, hne]
-      · have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s (B_in + q % t) k r f hsupp
-          (fun h => absurd h hmul) s (fun h => absurd h hmul) rlk (fun _ => 0)
-          (fun h => absurd h hmul) (fun h => absurd h hmul)
-          (encrypt t (castPoly s) a (e_in + e_shift) m) (m + δm) (fun _ => ⟨_, hph⟩) hdec
-        simp [hok, hne]
+    (fun hmul _ => ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp (hksk_supp hmul))
+    (fun s rlk => (PMF.uniformOfFintype (Negacyclic (ZMod q) d)).bind fun a =>
+      inErrLaw.map fun e_in => decide (decrypt t (castPoly s)
+        (bfvPolyEvalBSGS t b ℓ rlk k r f.coeff (encrypt t (castPoly s) a (e_in + e_shift) m)) ≠
+        f.eval₂ (Int.castRingHom (Negacyclic (ZMod t) d)) m))
+    fun s rlk hs' hrlk' =>
+      toOuterMeasure_encMap_le inErrLaw {false}
+        (ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp hin_supp) _ fun a e_in he' => by
+        have hph := phase_encrypt_add_shift (castPoly (q := q) s) a e_in he' m δm
+        by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
+        · obtain ⟨e_rlk, hk, he_bd⟩ := hrlk' hmul
+          have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s (B_in + q % t) k r f hsupp
+            hq_decomp s (fun _ => hs' hmul) rlk e_rlk (fun _ => hk) (fun _ => he_bd)
+            (encrypt t (castPoly s) a (e_in + e_shift) m) (m + δm) (fun _ => ⟨_, hph⟩) hdec
+          simp [hok, hne]
+        · have hok := bfvPolyEvalBSGS_decrypt_correct b ℓ B_ksk B_s (B_in + q % t) k r f hsupp
+            (fun h => absurd h hmul) s (fun h => absurd h hmul) rlk (fun _ => 0)
+            (fun h => absurd h hmul) (fun h => absurd h hmul)
+            (encrypt t (castPoly s) a (e_in + e_shift) m) (m + δm) (fun _ => ⟨_, hph⟩) hdec
+          simp [hok, hne]
   by_cases hmul : 2 < k ∨ (0 < k ∧ 0 < r)
   · simpa only [bfvPolyEvalBSGSDecodeErrorGame, hdeg, hmul, h1k, ↓reduceIte,
       PMF.map_comp, Function.comp_def, mul_zero, add_zero, ENNReal.coe_zero] using hzero
   · simpa only [bfvPolyEvalBSGSDecodeErrorGame, hdeg, hmul, h1k, ↓reduceIte,
       PMF.map_comp, Function.comp_def, add_zero, ENNReal.coe_zero] using hzero
 
-/-! ### 4. Non-Degenerate and Boundary Witnesses -/
+/-! ### 3. Non-Degenerate and Boundary Witnesses -/
 
 private def witCoin (x : Bool) : ℤ := if x then 1 else -1
 
@@ -413,12 +355,6 @@ private theorem witCoinLaw_supp {p : Negacyclic ℤ 2} (hp : p ∈ witCoinLaw.su
   rw [witCoinLaw, PMF.support_map] at hp
   obtain ⟨ω, -, rfl⟩ := hp
   cases h : ω i <;> simp [h, witCoin]
-
-private theorem wit_exp_neg18_le : Real.exp (-(18 : ℝ)) ≤ 1 / 100 := by
-  have h := Real.sum_le_exp_of_nonneg (by norm_num : (0 : ℝ) ≤ 18) 3
-  norm_num [Finset.sum_range_succ, Nat.factorial] at h
-  rw [Real.exp_neg, one_div]
-  exact inv_anti₀ (by norm_num) (by linarith)
 
 private theorem wit_mulN_le {B₁ B₂ : ℕ} (h₁ : B₁ ≤ 300000) (h₂ : B₂ ≤ 300000) :
     mulNoise 2 3 (2 ^ 28) 4 7 5 5 B₁ B₂ ≤ 40 * (B₁ + B₂) + 3200 := by
@@ -461,7 +397,8 @@ private theorem wit_hdec {B_in : ℕ} (hB : B_in ≤ 6) :
     ((2 ^ 28) % 3) * (3 - 1)) < 2 ^ 28
   rw [funext coeff_witPoly]
   have hval : ∀ (mn : ℕ → ℕ → ℕ),
-      polyEvalBSGSWith (fun B₁ B₂ => B₁ + B₂ + 1) mn (fun c B => c.natAbs * (B + 1))
+      Cslib.ForMathlib.Polynomial.BSGS.polyEvalBSGSWith
+        (fun B₁ B₂ => B₁ + B₂ + 1) mn (fun c B => c.natAbs * (B + 1))
         0 0 2 2 witCoeffs B_in =
       let b2 := mn B_in B_in
       let g1 := mn b2 b2
@@ -505,10 +442,9 @@ private example :
     have hdeg (x : Negacyclic (ZMod 3) 2) :
         witPoly.eval₂ (Int.castRingHom (Negacyclic (ZMod 3) 2)) x =
         ∑ idx ∈ Finset.range 8, (witCoeffs idx : ZMod 3) • x ^ idx := by
-      rw [Polynomial.eval₂_eq_sum_range' _ ((Polynomial.natDegree_lt_iff_degree_lt (fun h0 =>
-        absurd (by simpa only [coeff_witPoly, witCoeffs] using congrArg (·.coeff 0) h0)
-          (by decide))).mpr ((Polynomial.degree_lt_iff_coeff_zero witPoly 8).mpr hsupp))]
-      exact Finset.sum_congr rfl fun idx _ => by simp [coeff_witPoly, Algebra.smul_def]
+      rw [← Cslib.ForMathlib.Polynomial.BSGS.sum_range_zsmul_eq_eval₂
+        (S := ZMod 3) witPoly x hsupp]
+      exact Finset.sum_congr rfl fun idx _ => by rw [coeff_witPoly]
     intro heq
     have h0 := congrArg (fun p => p.coeffs 1) heq
     simp only [hdeg, Finset.sum_range_succ, Finset.sum_range_zero, witCoeffs,
@@ -528,7 +464,8 @@ private example :
       (fun _ _ h => witCoinLaw_supp h)⟩
   simp only [show ¬ (2 = 0 ∨ 3 = 1) by decide, show 1 < 2 * 2 ^ 2 by decide,
     ↓reduceIte, NNReal.coe_add, NNReal.coe_one]
-  have h18 := wit_exp_neg18_le
+  have h18 : Real.exp (-(18 : ℝ)) ≤ 1 / 100 :=
+    (Real.exp_le_half_pow 18 (by norm_num)).trans (by norm_num)
   have hmax : max ((2 : ℝ) * (2 * Real.exp (-18))) 0 = 2 * (2 * Real.exp (-18)) :=
     max_eq_left (by positivity)
   norm_num [Real.coe_toNNReal'] at h18 ⊢
@@ -592,7 +529,8 @@ private example (secretLaw rlkErrLaw : PMF (Negacyclic ℤ 2)) :
   simp only [show ¬ (2 = 0 ∨ 3 = 1) by decide, show 1 < 2 * 2 ^ 0 by decide,
     show ¬ (2 < 2 ∨ (0 < 2 ∧ 0 < 0)) by decide, ↓reduceIte, add_zero, NNReal.coe_one]
   rw [Real.coe_toNNReal _ (by positivity)]
-  have h18 := wit_exp_neg18_le
+  have h18 : Real.exp (-(18 : ℝ)) ≤ 1 / 100 :=
+    (Real.exp_le_half_pow 18 (by norm_num)).trans (by norm_num)
   norm_num at h18 ⊢
   linarith
 

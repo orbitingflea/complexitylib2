@@ -1791,8 +1791,8 @@ section
 
 namespace CslibFrontierTests.Crypto.HMQV
 
-open Cslib.Crypto.Protocols.HMQV
-open Cslib.Probability
+open Cslib Cslib.Crypto Cslib.Crypto.Protocols.HMQV Cslib.Probability Turing.MultiTapeTM
+open scoped ENNReal NNReal
 
 /-- Identity-tagged algebraic dual-challenge map over `ZMod q` (`id : Fin 2`). -/
 private def toyH {q : ℕ} (P : ZMod q) (pid : Fin 2) : ZMod q :=
@@ -1801,62 +1801,282 @@ private def toyH {q : ℕ} (P : ZMod q) (pid : Fin 2) : ZMod q :=
 /-- Constant challenge map returning `2` over `ZMod q`. -/
 private def constTwoH {q : ℕ} (_ : ZMod q) (_ : Fin 2) : ZMod q := 2
 
+/-- Constant challenge map returning `1` over `ZMod q`. -/
+private def constOneH {q : ℕ} (_ : ZMod q) (_ : Fin 2) : ZMod q := 1
+
 /-- Challenge map returning `-P` over `ZMod q`, cancelling `x` when `a = 1`. -/
 private def negIdH {q : ℕ} (P : ZMod q) (_ : Fin 2) : ZMod q := -P
 
 /-- Malicious `Y` cancelling `2 • B` for `B = 5 • 3` over `ZMod 7`. -/
 private def malY7 : ZMod 7 := -(2 • ((5 : ZMod 7) • (3 : ZMod 7)))
 
-/-- Concrete `ZMod 7` `sharedKey` computation (`decide`). -/
+/-- Concrete `ZMod 7` `sharedKey` and validated `initiatorKey`/`responderKey` agreement. -/
 private theorem sharedKey_concrete_zmod7 :
-    sharedKey (3 : ZMod 7) toyH 0 1 2 3 5 6 = (1 : ZMod 7) := by
+    sharedKey (3 : ZMod 7) toyH 0 1 2 3 5 6 = (1 : ZMod 7) ∧
+      initiatorKey (3 : ZMod 7) toyH 0 1 2 3 ((5 : ZMod 7) • 3) ((6 : ZMod 7) • 3) =
+        some (1 : ZMod 7) ∧
+      responderKey (3 : ZMod 7) toyH 0 1 5 6 ((2 : ZMod 7) • 3) ((3 : ZMod 7) • 3) =
+        some (1 : ZMod 7) := by
   decide
 
-/-- Concrete `ZMod 7` witness for zero-point cancellation (`Y = -(e • B)`). -/
+/-- Concrete `ZMod 7` witness that zero-point cancellation (`Y = -(e • B)`) is rejected (`none`). -/
 private theorem neg_cancellation_zmod7 :
-    initiatorKey (3 : ZMod 7) constTwoH 0 1 2 4 ((5 : ZMod 7) • 3) malY7 = 0 := by
+    malY7 ≠ 0 ∧ ((5 : ZMod 7) • (3 : ZMod 7)) ≠ 0 ∧
+      initiatorKey (3 : ZMod 7) constTwoH 0 1 2 4 ((5 : ZMod 7) • 3) malY7 = none := by
   decide
 
-/-- Concrete `ZMod 7` witness that uniform ephemeral `x` collapses actual `initiatorKey` to
-`PMF.pure 0` when `a = 1` and `H (x • 1) idB = -x`. -/
+/-- Concrete `ZMod 7` witness that uniform ephemeral `x` collapses validated `initiatorKey` to
+`PMF.pure none` (aborting rather than outputting `some 0`) when `a = 1` and `H (x • 1) idB = -x`. -/
 private theorem neg_ephemeral_collapse_zmod7 :
     (PMF.uniformOfFintype (ZMod 7)).map
         (fun x => initiatorKey (1 : ZMod 7) negIdH 0 1 1 x
           ((5 : ZMod 7) • (1 : ZMod 7)) ((6 : ZMod 7) • (1 : ZMod 7))) =
-      PMF.pure (0 : ZMod 7) := by
+      PMF.pure (none : Option (ZMod 7)) := by
   have hconst :
       (fun x : ZMod 7 => initiatorKey (1 : ZMod 7) negIdH 0 1 1 x
         ((5 : ZMod 7) • (1 : ZMod 7)) ((6 : ZMod 7) • (1 : ZMod 7))) =
-        fun _ => (0 : ZMod 7) := by
+        fun _ => (none : Option (ZMod 7)) := by
     funext x
     revert x
     decide
   rw [hconst]
   exact PMF.map_const _ _
 
-/-- Composite-modulus `ZMod 6` non-uniformity witnesses for actual `initiatorKey` in `a` and `x`. -/
+/-- Composite-modulus `ZMod 6` non-uniformity witnesses for validated `initiatorKey` in `a` and
+`x`. -/
 private theorem neg_composite_zmod6_nonuniform :
-    (PMF.uniformOfFintype (ZMod 6)).map
-          (fun a => initiatorKey (1 : ZMod 6) constTwoH 0 1 a 1 1 1) =
-        PMF.pure (3 : ZMod 6) ∧
+    ((PMF.uniformOfFintype (ZMod 6)).map
+          (fun a => initiatorKey (1 : ZMod 6) constTwoH 0 1 a 1 1 1)) (some (1 : ZMod 6)) = 0 ∧
       ((PMF.uniformOfFintype (ZMod 6)).map
-          (fun x => initiatorKey (1 : ZMod 6) constTwoH 0 1 1 x 1 1)) 1 = 0 := by
-  refine ⟨?_, ?_⟩
-  · have hconst :
-        (fun a : ZMod 6 => initiatorKey (1 : ZMod 6) constTwoH 0 1 a 1 1 1) =
-          fun _ => (3 : ZMod 6) := by
-      funext a
-      revert a
-      decide
-    rw [hconst]
-    exact PMF.map_const _ _
+          (fun x => initiatorKey (1 : ZMod 6) constTwoH 0 1 1 x 1 1)) (some (1 : ZMod 6)) = 0 := by
+  refine ⟨?_, ?_⟩ <;>
   · rw [PMF.apply_eq_zero_iff, PMF.mem_support_map_iff]
-    rintro ⟨x, -, hx⟩
-    have hne : initiatorKey (1 : ZMod 6) constTwoH 0 1 1 x 1 1 ≠ (1 : ZMod 6) := by
-      clear hx
-      revert x
-      decide
-    exact hne hx
+    rintro ⟨z, -, hz⟩
+    revert z hz
+    decide
+
+/-- Sharp `q = 2` boundary witness (`3 ≤ F.order d` in `hmqvExecutionProb_nonvacuous_iff`): over
+`ZMod 2`, `1 + 1 * 1 = 0` forces `initiatorKey = none` for every nonzero unit pair `(a, x)`. -/
+example :
+    ∀ a x b y : (ZMod 2)ˣ,
+      initiatorKey (1 : ZMod 2) constOneH 0 1 (a : ZMod 2) (x : ZMod 2)
+        ((b : ZMod 2) • (1 : ZMod 2)) ((y : ZMod 2) • (1 : ZMod 2)) = none := by
+  decide
+
+/-- Concrete `ZMod 7` witness for `initiatorKey_static_unit_injective` and
+`map_initiatorKey_static_units_apply`: `some 0` and the `a = 0` point have probability `0`, while
+`none` and every other non-identity element have uniform probability `1 / 6`. -/
+example :
+    letI : Fact (Nat.Prime 7) := ⟨by decide⟩
+    Function.Injective
+      (fun a : (ZMod 7)ˣ => initiatorKey (3 : ZMod 7) constTwoH 0 1 (a : ZMod 7) 4 2 5) ∧
+    ((PMF.uniformOfFintype (ZMod 7)ˣ).map
+      fun a : (ZMod 7)ˣ => initiatorKey (3 : ZMod 7) constTwoH 0 1 (a : ZMod 7) 4 2 5)
+        (some 0) = 0 ∧
+    ((PMF.uniformOfFintype (ZMod 7)ˣ).map
+      fun a : (ZMod 7)ˣ => initiatorKey (3 : ZMod 7) constTwoH 0 1 (a : ZMod 7) 4 2 5)
+        (some ((4 : ZMod 7) • ((5 : ZMod 7) + constTwoH (5 : ZMod 7) 0 • (2 : ZMod 7)))) = 0 ∧
+    ((PMF.uniformOfFintype (ZMod 7)ˣ).map
+      fun a : (ZMod 7)ˣ => initiatorKey (3 : ZMod 7) constTwoH 0 1 (a : ZMod 7) 4 2 5)
+        none = (6 : ℝ≥0∞)⁻¹ ∧
+    ((PMF.uniformOfFintype (ZMod 7)ˣ).map
+      fun a : (ZMod 7)ˣ => initiatorKey (3 : ZMod 7) constTwoH 0 1 (a : ZMod 7) 4 2 5)
+        (some 2) = (6 : ℝ≥0∞)⁻¹ := by
+  have hxg : (4 : ZMod 7) • (3 : ZMod 7) ≠ 0 := by decide
+  have hB : (2 : ZMod 7) ≠ 0 := by decide
+  have hY : (5 : ZMod 7) ≠ 0 := by decide
+  have hd : constTwoH ((4 : ZMod 7) • (3 : ZMod 7)) 1 ≠ 0 := by decide
+  have he : constTwoH (5 : ZMod 7) 0 ≠ 0 := by decide
+  have hpeer : (5 : ZMod 7) + constTwoH (5 : ZMod 7) 0 • (2 : ZMod 7) ≠ 0 := by decide
+  have hne : ¬ (some (2 : ZMod 7) = some 0 ∨
+      some (2 : ZMod 7) = some ((4 : ZMod 7) • (5 + constTwoH (5 : ZMod 7) 0 • 2))) := by decide
+  have h6 : (((7 - 1 : ℕ) : ℝ≥0∞))⁻¹ = (6 : ℝ≥0∞)⁻¹ := by norm_num
+  have : Fact (Nat.Prime 7) := ⟨by decide⟩
+  have hlaw := map_initiatorKey_static_units_apply (q := 7) (G := ZMod 7) (ZMod.card 7)
+    (3 : ZMod 7) constTwoH 0 1 4 2 5 hxg hB hY hd he hpeer
+  have hpt := hlaw (some ((4 : ZMod 7) • (5 + constTwoH (5 : ZMod 7) 0 • 2)))
+  rw [ite_eq_left_iff.mpr fun h => (h (Or.inr rfl)).elim] at hpt
+  have hnone : ((PMF.uniformOfFintype (ZMod 7)ˣ).map
+      fun a : (ZMod 7)ˣ => initiatorKey (3 : ZMod 7) constTwoH 0 1 (a : ZMod 7) 4 2 5) none =
+      (6 : ℝ≥0∞)⁻¹ := by
+    simpa [h6] using hlaw none
+  have h2 := hlaw (some 2)
+  rw [ite_eq_right_iff.mpr fun h => (hne h).elim, h6] at h2
+  exact ⟨initiatorKey_static_unit_injective (3 : ZMod 7) constTwoH 0 1 4 2 5 hxg hB hY hd he hpeer,
+    by simpa only [↓reduceIte, true_or] using hlaw (some 0), hpt, hnone, h2⟩
+
+/-- Positive and negative end-to-end regressions on `schnorrGroups` at
+`DesignatedVerifierSig.schnorrDesc23` (`p = 23, q = 11, g = 2`):
+1. both `H ≡ 1` and `H ≡ 0` satisfy pure `IsPolyTimeChallenge`;
+2. every honest `hmqvExecutionProb` outcome has non-identity shares, matching keys, and never
+   outputs `some 0`, while `hmqvExecutionProb` accepts non-vacuously with `some σ` (`σ ≠ 0`);
+3. `initiatorKey` rejects identity own/peer keys, zero challenges, and Krawczyk's non-identity
+   active rogue pair `((-1 : ZMod 11) • g, g)` with `none`. -/
+example :
+    let d23 := DesignatedVerifierSig.schnorrDesc23
+    let g := schnorrGroups.generator d23
+    let H1 : (d : schnorrGroups.Desc) → schnorrGroups.Carrier d → Bool →
+        ZMod (schnorrGroups.order d) := fun _ _ _ => 1
+    let H0 : (d : schnorrGroups.Desc) → schnorrGroups.Carrier d → Bool →
+        ZMod (schnorrGroups.order d) := fun _ _ _ => 0
+    IsPolyTimeChallenge schnorrGroups (fun d P => H1 d P true) ∧
+    IsPolyTimeChallenge schnorrGroups (fun d P => H0 d P true) ∧
+    (∀ out ∈ (ProbComp.eval (hmqvExecutionProb schnorrGroups H1 false true 4 d23)).support,
+      out.transcript.aliceStatic ≠ 0 ∧ out.transcript.bobStatic ≠ 0 ∧
+      out.transcript.aliceEphemeral ≠ 0 ∧ out.transcript.bobEphemeral ≠ 0 ∧
+      out.aliceKey = out.bobKey ∧ out.aliceKey ≠ some 0) ∧
+    (∃ out ∈ (ProbComp.eval (hmqvExecutionProb schnorrGroups H1 false true 4 d23)).support,
+      ∃ σ : schnorrGroups.Carrier out.transcript.groupParameters,
+        out.aliceKey = some σ ∧ out.bobKey = some σ) ∧
+    ((-1 : ZMod (schnorrGroups.order d23)) • g ≠ 0 ∧ g ≠ 0 ∧
+      ∀ a x : ZMod (schnorrGroups.order d23),
+        initiatorKey g (H1 d23) false true a x 0 g = none ∧
+        initiatorKey g (H1 d23) false true a x g 0 = none ∧
+        initiatorKey g (H1 d23) false true 0 x g g = none ∧
+        initiatorKey g (H1 d23) false true a 0 g g = none ∧
+        initiatorKey g (H0 d23) false true a x g g = none ∧
+        initiatorKey g (H1 d23) false true a x ((-1 : ZMod (schnorrGroups.order d23)) • g) g =
+          none) := by
+  intro d23 g H1 H0
+  have hg : g ≠ 0 := schnorrGroups.generator_ne_zero d23
+  have h1PT : IsPolyTimeChallenge schnorrGroups (fun d P => H1 d P true) := by
+    refine (ComputableInPolyTime.const (encOut := encNat) 1).of_enc_eq fun x => ?_
+    have : Fact (schnorrGroups.order x.groupParameters).Prime :=
+      ⟨schnorrGroups.prime_order x.groupParameters⟩
+    exact congrArg encNat (ZMod.val_one (schnorrGroups.order x.groupParameters))
+  have h0PT : IsPolyTimeChallenge schnorrGroups (fun d P => H0 d P true) :=
+    (ComputableInPolyTime.const (encOut := encNat) 0).of_enc_eq fun _ =>
+      congrArg encNat ZMod.val_zero
+  have h1Ne23 : (1 : ZMod (schnorrGroups.order d23)) ≠ 0 := by
+    change (1 : ZMod 11) ≠ 0
+    decide
+  have hnonvac : ∃ out ∈ (ProbComp.eval
+      (hmqvExecutionProb schnorrGroups H1 false true 4 d23)).support,
+      ∃ σ : schnorrGroups.Carrier out.transcript.groupParameters,
+        out.aliceKey = some σ ∧ out.bobKey = some σ :=
+    (hmqvExecutionProb_nonvacuous_iff schnorrGroups H1 false true 4 d23).mpr
+      ⟨by decide, ⟨g, hg, h1Ne23⟩, ⟨g, hg, h1Ne23⟩⟩
+  have hnegG : (-1 : ZMod (schnorrGroups.order d23)) • g ≠ 0 :=
+    smul_ne_zero (by change (-1 : ZMod 11) ≠ 0; decide) hg
+  have hrogue0 : g + H1 d23 g false • ((-1 : ZMod (schnorrGroups.order d23)) • g) = 0 := by
+    dsimp only [H1]
+    rw [one_smul, neg_one_smul, add_neg_cancel]
+  refine ⟨h1PT, h0PT, fun _ h =>
+    hmqvExecutionProb_support_valid schnorrGroups H1 false true 4 d23 h, hnonvac,
+    hnegG, hg, fun a x => ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp only [initiatorKey, validatedKey, true_or, or_true, ↓reduceIte]
+  · simp only [initiatorKey, validatedKey, true_or, or_true, ↓reduceIte]
+  · simp only [initiatorKey, validatedKey, zero_smul, true_or, ↓reduceIte]
+  · simp only [initiatorKey, validatedKey, zero_smul, true_or, or_true, ↓reduceIte]
+  · simp only [initiatorKey, validatedKey, H0, true_or, or_true, ↓reduceIte]
+  · simp only [initiatorKey, validatedKey, hrogue0, smul_zero, or_true, ↓reduceIte]
+
+/-- Hypothesis-sharpness falsification and PPT witness for `isPPT_hmqvEavToDDH`,
+`advantage_eavGame_hmqvKeyExchangeProb_le`, and `hmqvKeyExchangeProb_eavSecure`:
+`H ≡ 0` satisfies `IsPolyTimeChallenge` and `isPPT_hmqvEavToDDH` certifies
+`(hmqvEavToDDH schnorrGroups H0 false true adv).IsPPT` without any nonvanishing premise, while
+dropping the support-scoped nonvanishing premise on `DesignatedVerifierSig.schnorrDesc23` at
+`n = 4` makes `realGame` always output `none`, `idealGame` always output `some _`, and
+`ddhRealGame = ddhRandomGame`, so `fun _ v => pure v.key.isSome` achieves advantage
+`1 > 0 + 5 / 11 + 4 / 2 ^ 4 = 31 / 44`. -/
+example :
+    let d23 := DesignatedVerifierSig.schnorrDesc23
+    let setup : ℕ → PMF schnorrGroups.Desc := fun _ => PMF.pure d23
+    let H0 : (d : schnorrGroups.Desc) → schnorrGroups.Carrier d → Bool →
+        ZMod (schnorrGroups.order d) := fun _ _ _ => 0
+    let adv : KeyExchange.Eavesdropper (HMQVTranscript schnorrGroups) (HMQVKey schnorrGroups) :=
+      fun _ v => pure v.key.isSome
+    (hmqvEavToDDH schnorrGroups H0 false true adv).IsPPT ∧
+    Game.advantage
+      (schnorrGroups.ddhRealGame setup (hmqvEavToDDH schnorrGroups H0 false true adv) 4)
+      (schnorrGroups.ddhRandomGame setup (hmqvEavToDDH schnorrGroups H0 false true adv) 4) +
+      5 * (∑' d, setup 4 d * (schnorrGroups.order d : ℝ≥0∞)⁻¹).toNNReal +
+      4 / 2 ^ 4 <
+    Game.advantage
+      ((hmqvKeyExchangeProb schnorrGroups H0 false true setup).realGame adv 4)
+      ((hmqvKeyExchangeProb schnorrGroups H0 false true setup).idealGame
+        (fun _ => hmqvIdealKey schnorrGroups) adv 4) := by
+  intro d23 setup H0 adv
+  have hadv : adv.IsPPT (encHMQVTranscript schnorrGroups) (encHMQVKey schnorrGroups) := by
+    have hkey : ComputableInPolyTime
+        (fun input : ℕ × KeyExchange.View (HMQVTranscript schnorrGroups) (HMQVKey schnorrGroups) =>
+          input.2.key.isSome)
+        (KeyExchange.encEavInput (encHMQVTranscript schnorrGroups) (encHMQVKey schnorrGroups))
+        encBool :=
+      (((by realize_ppt :
+          ComputableInPolyTime (fun w : List Bool => !decide (w = [])) encBits encBool).comp
+        (KeyExchange.encView_key_polyTime (encHMQVTranscript schnorrGroups)
+          (encHMQVKey schnorrGroups) (.snd encUnary _))).of_enc_eq fun input => by
+        dsimp only [Function.comp_apply]
+        cases input.2.key <;> simp)
+    exact hkey.isPPTOn
+  have h0PT : ∀ b, IsPolyTimeChallenge schnorrGroups (fun d P => H0 d P b) := fun _ =>
+    (ComputableInPolyTime.const (encOut := encNat) 0).of_enc_eq fun _ =>
+      congrArg encNat ZMod.val_zero
+  have hreal : (hmqvKeyExchangeProb schnorrGroups H0 false true setup).realGame adv 4 =
+      PMF.pure false := by
+    simp only [KeyExchange.realGame, Game.withSetup, KeyExchange.realView, hmqvKeyExchangeProb,
+      hmqvExecutionProb, setup, adv, initiatorKey, validatedKey, H0, true_or, or_true, ↓reduceIte,
+      Option.isSome_none, pmf_norm, PMF.bind_const]
+  have hideal : (hmqvKeyExchangeProb schnorrGroups H0 false true setup).idealGame
+      (fun _ => hmqvIdealKey schnorrGroups) adv 4 = PMF.pure true := by
+    simp only [KeyExchange.idealGame, Game.withSetup, KeyExchange.idealView, hmqvKeyExchangeProb,
+      hmqvExecutionProb, hmqvIdealKey, setup, adv, Option.isSome_some, pmf_norm, PMF.bind_const]
+  have hddhR : schnorrGroups.ddhRealGame setup (hmqvEavToDDH schnorrGroups H0 false true adv) 4 =
+      PMF.pure false := by
+    simp only [PrimeOrderGroupFamily.ddhRealGame_eq, Game.withSetup, eval_ddhRealExperiment,
+      hmqvEavToDDH, setup, adv, validatedKey, H0, true_or, or_true, ↓reduceIte,
+      Option.isSome_none, pmf_norm, PMF.bind_const]
+  have hddhI : schnorrGroups.ddhRandomGame setup (hmqvEavToDDH schnorrGroups H0 false true adv) 4 =
+      PMF.pure false := by
+    simp only [PrimeOrderGroupFamily.ddhRandomGame_eq, Game.withSetup, eval_ddhRandomExperiment,
+      hmqvEavToDDH, setup, adv, validatedKey, H0, true_or, or_true, ↓reduceIte,
+      Option.isSome_none, pmf_norm, PMF.bind_const]
+  have hord : (∑' d, setup 4 d * (schnorrGroups.order d : ℝ≥0∞)⁻¹).toNNReal = (11 : ℝ≥0)⁻¹ := by
+    rw [tsum_eq_single d23 fun d hd => by simp [setup, PMF.pure_apply, hd]]
+    simp only [setup, PMF.pure_apply, ↓reduceIte, one_mul, ENNReal.toNNReal_inv]
+    rfl
+  refine ⟨isPPT_hmqvEavToDDH schnorrGroups H0 false true (h0PT true) (h0PT false) hadv, ?_⟩
+  rw [hreal, hideal, hddhR, hddhI, Game.advantage_self, hord, ← NNReal.coe_lt_coe,
+    Game.coe_advantage]
+  simp only [Game.coe_succProbability, PMF.pure_apply, ↓reduceIte, ENNReal.toReal_one]
+  push_cast
+  norm_num
+
+/-- Support-scoped nonvanishing witness for `hmqvKeyExchangeProb_eavSecure`: a challenge map
+`Hnot11` that vanishes on `DesignatedVerifierSig.schnorrDesc23` (`order = 11`) still satisfies
+`IsPolyTimeChallenge` and discharges `hmqvKeyExchangeProb_eavSecure` for every `DDH` setup
+supported on groups of order `≠ 11`. -/
+example :
+    let Hnot11 : (d : schnorrGroups.Desc) → schnorrGroups.Carrier d → Bool →
+        ZMod (schnorrGroups.order d) :=
+      fun d _ _ => if schnorrGroups.order d = 11 then 0 else 1
+    (∃ d : schnorrGroups.Desc, ∃ P : schnorrGroups.Carrier d, P ≠ 0 ∧ Hnot11 d P true = 0) ∧
+    (∀ (setup : ℕ → PMF schnorrGroups.Desc), schnorrGroups.DDH setup →
+      (∀ n, ∀ d ∈ (setup n).support, schnorrGroups.order d ≠ 11) →
+      (hmqvKeyExchangeProb schnorrGroups Hnot11 false true setup).EavSecureForTarget
+        (encHMQVTranscript schnorrGroups) (encHMQVKey schnorrGroups)
+        fun _ => hmqvIdealKey schnorrGroups) := by
+  intro Hnot11
+  have hPT : ∀ b, IsPolyTimeChallenge schnorrGroups (fun d P => Hnot11 d P b) := fun b => by
+    refine (by realize_ppt : ComputableInPolyTime
+      (fun x : HMQVChallengeInput schnorrGroups =>
+        if decide (schnorrGroups.order x.groupParameters = 11) then 0 else 1)
+      (encHMQVChallengeInput schnorrGroups) encNat).of_enc_eq fun x => ?_
+    have : Fact (schnorrGroups.order x.groupParameters).Prime :=
+      ⟨schnorrGroups.prime_order x.groupParameters⟩
+    refine congrArg encNat ?_
+    dsimp only [Hnot11]
+    simp only [decide_eq_true_eq]
+    split_ifs <;> simp [ZMod.val_one]
+  refine ⟨⟨DesignatedVerifierSig.schnorrDesc23,
+      schnorrGroups.generator DesignatedVerifierSig.schnorrDesc23,
+      schnorrGroups.generator_ne_zero _, rfl⟩,
+    fun setup hDDH hsupp => hmqvKeyExchangeProb_eavSecure schnorrGroups Hnot11 false true setup
+      hDDH (hPT true) (hPT false) (fun n d hd _ _ => ?_) (fun n d hd _ _ => ?_)⟩ <;>
+  · have : Fact (schnorrGroups.order d).Prime := ⟨schnorrGroups.prime_order d⟩
+    simp [Hnot11, hsupp n d hd]
 
 end CslibFrontierTests.Crypto.HMQV
 

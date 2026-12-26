@@ -3589,10 +3589,13 @@ Ka Wong Chong, Yijie Han and Tak Wah Lam.
 "Concurrent threads and optimal parallel minimum spanning trees algorithm."
 *Journal of the ACM* 48(2), 297–323, 2001 (bibliography key `ChongHanLam2001`).
 DOI: [10.1145/375827.375847](https://doi.org/10.1145/375827.375847).
-§2 (pp. 300–302) and the Appendix (pp. 320–321) of the journal version were checked against the development below.
+§2 (pp. 300–302), §4 (pp. 305–307) and the Appendix (pp. 320–321) of the journal version were checked against the development below.
 [LightestLeavingEdge.lean](../CslibFrontier/Foundations/Combinatorics/Multigraph/LightestLeavingEdge.lean) formalizes their graph statements: Lemmas 2.1 and 2.2 (p. 300), the stages of procedure Iterative-MST and their invariant (p. 301), Lemma 2.3 (p. 302) and the Claim of the Appendix (p. 320).
 The results are stated for multigraphs that need not be connected, Lemma 2.3 for a vertex subset of a tree where the paper has a connected subtree, and the Claim both for connections in the graph and for connections by the tree's own edges.
-Not formalized: the running times stated in §2 (p. 301), the concurrent threads of §3 to §5, the schedule of §3.2, and the time and processor bounds of §6.
+[Requirements.lean](../CslibFrontier/Algorithms/Lean/ChongHanLam/Requirements.lean) formalizes §4: the requirements R1 to R5 on the lists of a thread (pp. 305 and 307), Lemma 4.1 (p. 306), the summary that lists of length one report a stage (p. 307), and the lists of Phase 0 (p. 305).
+It differs from the paper in three stated places: R3 is stated for every tree, so that the representation of small trees that the paper's R1 asks for is proved, for trees that an edge leaves; R4 asks for a threshold that is not light; and R5 is the stronger form that the paper states after it.
+Lemma 4.1 is stated for the stages of §2, and the lists of Phase 0 are shown to satisfy the requirements for distinct weights on graphs without loops and parallel edges.
+Not formalized: the running times stated in §2 (p. 301), the phases of §5 and the algorithm of §5.4, the schedule of §3.2, and the time and processor bounds of §6.
 Cited in [SpanningForestAndPRAM.lean](../CslibFrontier/Computability/Circuit/Boolean/UniformNC/SpanningForestAndPRAM.lean) as context for the intermediate `O(log n)`-round parallel pointer-jumping forest-flattening step (Chong–Han–Lam's `O(log n)`-time `EREW` PRAM optimal MST algorithm is not formalized there).
 
 <a id="choukumarsolomon2019"></a>
@@ -10376,7 +10379,31 @@ The model does not impose machine uniformity or a running-time bound.
 §3.6, p. 90, Exercise 3.41, with the estimation tolerance on pp. 80–81 in the proof of Theorem 3.29 (arXiv:2105.10386v1).
 [DistanceVote](../CslibFrontier/MachineLearning/UniformLearning/DistanceVote.lean) proves that one batch of at least `160 (2 + (n^t)^2)^2 / ε` independent uniform examples suffices for all `N` estimates at degree at most `t` to be within `√(ε / (4N))` simultaneously, except with probability at most `1/10`.
 Each label contributes a vote with weight equal to the sum of binary Krawtchouk polynomials of degrees zero through `t` evaluated at the Hamming distance, divided by the batch size.
-The machine running time of the Low-Degree Algorithm remains open on [#2131](https://github.com/cslib-community/cslib-frontier/issues/2131).
+[LowDegreeTime](../CslibFrontier/MachineLearning/UniformLearning/LowDegreeTime.lean) gives a machine implementation using explicit masks for the same hypothesis.
+§3.6, p. 90, Exercise 3.43, learning linear functions over the binary field (arXiv:2105.10386v1).
+[LinearExamples](../CslibFrontier/MachineLearning/UniformLearning/LinearExamples.lean) proves that distinct parities agree on half the cube and bounds ambiguity after `m` independent uniform examples by `2^n / 2^m`.
+With `n + 4` examples encoded as dense rows, the native multi-tape algorithm tests consistency once per bit and outputs the code of a De Morgan circuit that computes the target exactly except with probability at most `1/10`.
+Each bit selects whether to append a four-gate XOR for that input, starting from zero.
+`paritySampleLearner` returns this circuit in the sample model of Definition 3.27 with a singleton seed space.
+This establishes polynomial time without the separate matrix multiplication exponent refinement in the remark.
+§3.6, p. 90, Exercise 3.44, finding a mask of absolute Fourier coefficient at least `τ ≥ 1/2 + ε` when one exists (arXiv:2105.10386v1).
+[HeavyParity](../CslibFrontier/MachineLearning/UniformLearning/HeavyParity.lean) gives a polynomial-time oracle machine on unary dimension `n` and inverse margin parameter `d = ⌈1/ε⌉`.
+Uniqueness follows from `eq_of_one_half_lt_abs_fourierCoeff_signVal` in [SpectrumObstructions](../CslibFrontier/Foundations/BooleanAnalysis/SpectrumObstructions.lean).
+The machine samples `6 n d²` independent uniform points and compares the labels before and after flipping each coordinate.
+Majority voting recovers the whole membership word except with probability at most `1/10`, for either sign of the coefficient.
+§3.4, pp. 79–81, Theorem 3.29, learning from a known concentrating collection (arXiv:2105.10386v1).
+[KnownSpectrum](../CslibFrontier/MachineLearning/UniformLearning/KnownSpectrum.lean) takes `N` distinct masks with weight at most `ε/2` outside them for `0 < ε ≤ 1/2` and a fresh batch of `⌈80 N² / ε⌉` uniform labeled examples.
+The multi-tape machine outputs signed parity instructions feeding a strict majority, giving a De Morgan circuit with error at most `ε` except with probability at most `1/10`.
+The learner `spectrumSampleLearner` uses the circuit model of Definition 3.27 with a singleton seed.
+At this sample count the input length and time are polynomial in `n`, `N` and `1/ε`, excluding the prior identification of the masks and expansion of the instructions into a gate list.
+§3.4, p. 80, Proposition 3.30 estimates a Fourier coefficient from uniform examples (arXiv:2105.10386v1).
+[EmpiricalTime](../CslibFrontier/MachineLearning/UniformLearning/EmpiricalTime.lean) takes a mask and separate unary precisions `a = ⌈1/ε⌉` and `b = ⌈log(2/δ)⌉` for `0 < ε, δ ≤ 1/2`.
+The first multitape machine computes a unary request for `m = 2a²b` independent uniform labeled examples.
+The second reads the mask and the example service’s framed response, counting negative signed products.
+Its unary count `r` represents `(m − 2r)/m` with the known request length.
+The error is below `ε` except with probability at most `δ`.
+Both stages together take time polynomial in `n` and `1/ε` times `log(1/δ)`, including the response length.
+The example service supplies labels and the precision inputs use the indicated finite encodings.
 §3.4, p. 82, Theorem 3.36 (for `k ≥ 1`, the functions of degree at most `k` are learnable from random examples with error `0` in time `n^k · poly(n, 2^k)`) and §3.6, p. 89, Exercise 3.36 (prove it by rounding estimates, in light of Exercise 1.11): [ExactLowDegree](../CslibFrontier/MachineLearning/UniformLearning/ExactLowDegree.lean) proves the sample-complexity step toward Theorem 3.36, following Exercise 3.36.
 It rounds each estimate to the nearest multiple of `2^{1−k}`, takes the failure probability `δ` as a parameter where the book fixes it at `1/10` (§3.4, p. 79, after Definition 3.27), and certifies the number of examples, `2 · 4^k · log(2N/δ)` for the `N` sets of at most `k` coordinates.
 Its learner is noncomputable, and the running time `n^k · poly(n, 2^k)` with a circuit as output remains open on [#2131](https://github.com/cslib-community/cslib-frontier/issues/2131).
@@ -10441,9 +10468,15 @@ For Proposition 3.40 only the sample bound of the proof is proved, with the expl
 List of Notation, p. xvi (`log x` is `log₂ x`); §3.2, p. 73, Definition 3.13 (decision trees, with no coordinate appearing more than once on any root-to-leaf path); p. 74, Definition 3.14 (the size of a decision tree is its number of leaves) and Proposition 3.17 (if `f : F₂ⁿ → {−1, 1}` is computable by a decision tree of size `s` and `ε ∈ (0, 1]`, then the spectrum of `f` is `ε`-concentrated on degree up to `log(s/ε)`); §3.6, p. 87, Exercise 3.22 (truncate each path of a decision tree of size `s` to length at most `log(s/ε)`, labelling new leaves `−1` or `1` arbitrarily; the resulting tree computes a function `ε`-close to `f`; deduce Proposition 3.17).
 [Truncate](../CslibFrontier/Computability/DecisionTree/Truncate.lean) states the closeness claim of Exercise 3.22 for trees that never repeat a query, cutting at the integer part of `log₂(s/ε)`, for any `ε > 0`, with the new leaves labelled `none` rather than `−1` or `1`.
 It proves Proposition 3.17 by the route of Exercise 3.22 for functions with values in `[−1, 1]`, for any `ε > 0` and for any tree, measuring size by the structural leaf count, which is at least the number of reachable leaves; for the Fourier bound it values the new leaves `0`, which saves a factor `4` in the squared distance.
-§3.4, p. 82, Corollary 3.35 (the functions `f : {−1, 1}ⁿ → {−1, 1}` with `DTsize(f) ≤ s` are learnable from random examples with error `ε` in time `n^{O(log(s/ε))}`, by Proposition 3.17).
-[LowDegreeClasses](../CslibFrontier/MachineLearning/UniformLearning/LowDegreeClasses.lean) proves only the sample step toward Corollary 3.35: the number of examples of the low-degree algorithm for this class, its error and its confidence.
-The running time `n^{O(log(s/ε))}` is not certified and stays open on [#2131](https://github.com/cslib-community/cslib-frontier/issues/2131).
+§3.4, pp. 81–82, the Low-Degree Algorithm and Corollaries 3.32–3.35 (arXiv:2105.10386v1).
+[LowDegreeTime](../CslibFrontier/MachineLearning/UniformLearning/LowDegreeTime.lean) implements the algorithm for degree `t ≥ 1` and `0 < ε ≤ 1/2` on a multi-tape machine with unary cutoff `min(t,n)` and a uniform labeled batch of `⌈80 (2 + (n^t)^2)^2 / ε⌉` examples.
+The machine caps intermediate mask lists by the batch length.
+The bound on the number of masks ensures this cap retains every required mask.
+It generates the masks and emits signed parity instructions for the strict majority circuit of Theorem 3.29 in time polynomial in `n^t` and `1/ε`.
+Sampling and expansion into a generic gate list are outside the time certificate.
+The decoded circuit implements the statistical learner of [LowDegreeClasses](../CslibFrontier/MachineLearning/UniformLearning/LowDegreeClasses.lean) exactly at these sample sizes.
+For `n ≥ 2`, use degrees `⌈2K/ε⌉` for influence bounded by `K ≥ 1`, `⌈2√n/ε⌉` for monotone functions, `⌈1/η⌉` for noise sensitivity at most `ε/6` at rate `0 < η ≤ 1/2`, and `⌈log₂(s/ε)⌉` for trees of at most `s ≥ 1` leaves.
+These choices give the respective time bounds `n^O(K/ε)`, `n^O(√n/ε)`, `poly(n^(1/η), 1/ε)` and `n^O(log(s/ε))` at failure probability `1/10`.
 §3.4, p. 80, Proposition 3.31 (if `f` is Boolean and the squared `L²` distance from `f` to a real `g` is at most `ε`, the sign of `g` is `ε`-close to `f`); §3.6, p. 89, Exercise 3.34 (if the `L¹` distance is at most `ε`, rounding `g` at a uniformly random threshold in `[−1, 1]` is `ε/2`-close to `f` in expectation); §9.6, pp. 268–269, Theorem 9.28 (for `0 < ε ≤ 1`, `k ≥ 0`, the threshold `τ = ε² / (I[f]² 9^k)` and `J` the coordinates of influence at least `τ`, `|J| ≤ I[f]³ 9^k / ε²`, the spectrum is `ε`-concentrated on the subsets of `J` and the sets of size more than `k`, and if it is also `ε`-concentrated on degree up to `k`, then it is `2ε`-concentrated on `{S ⊆ J : |S| ≤ k}` and `f` is `ε`-close to a `|J|`-junta, the last step citing Proposition 3.31 and Exercise 3.34).
 [FriedgutJunta](../CslibFrontier/Foundations/BooleanAnalysis/FriedgutJunta.lean) states Theorem 9.28 for any bound `K ≥ I[f]` and any `J` containing the coordinates of influence above the threshold, which includes the book's `J`.
 Its concentration part (`sum_filter_not_subset_and_card_le_fourierCoeff_sq_le`) is proved for every threshold `t`, with the bound `3^(k − 1) t^(1/2) I[f]`, which is `ε/3` at the book's threshold, and the count (`card_filter_le_influence_le_div_of_totalInfluence_le`) is `K / t` for every `t > 0`.

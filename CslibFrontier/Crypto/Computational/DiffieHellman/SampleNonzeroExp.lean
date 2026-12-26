@@ -14,8 +14,8 @@ public import CslibFrontier.Languages.Probabilistic.Vector
 import CslibFrontier.Computability.Machines.Turing.MultiTape.Complexity.PolyTime.Nat.Binary
 import CslibFrontier.Computability.Probabilistic.PPT.Capture
 import CslibFrontier.Crypto.Computational.UnitSampling
-import CslibFrontier.Probability.PMF.Bind
 import CslibFrontier.Probability.StatisticalDistance.Product
+import CslibFrontier.Tactic.GameHop
 import CslibFrontier.Tactic.PolyTime.Init
 
 /-!
@@ -49,9 +49,10 @@ Sampling an exponent uniformly from the nonzero residues `{1, ..., F.order d - 1
   certificate, output law, support characterization (excluding identity keys), and
   `(F.order d)⁻¹ + 1 / 2 ^ n` statistical closeness to ideal uniform key generation for
   `nonzeroSigKeyGen`.
-* `Cslib.Crypto.PrimeOrderGroupFamily.mem_support_sampleNonzeroExp` and
-  `Cslib.Crypto.PrimeOrderGroupFamily.natCast_ne_zero_of_mem_sampleNonzeroExp`: support bounds in
-  `{1, ..., F.order d - 1}` and nonvanishing in `ZMod (F.order d)`.
+* `Cslib.Crypto.PrimeOrderGroupFamily.mem_support_sampleNonzeroExp`,
+  `Cslib.Crypto.PrimeOrderGroupFamily.mem_support_sampleNonzeroExp_iff`, and
+  `Cslib.Crypto.PrimeOrderGroupFamily.natCast_ne_zero_of_mem_sampleNonzeroExp`: support
+  characterization `{1, ..., F.order d - 1}` and nonvanishing in `ZMod (F.order d)`.
 * `Cslib.Crypto.PrimeOrderGroupFamily.closeTo_sampleNonzeroExp_units`: `1 / 2 ^ n` statistical
   closeness to uniform units `(ZMod (F.order d))ˣ`.
 * `Cslib.Crypto.PrimeOrderGroupFamily.closeTo_sampleNonzeroExp_uniform`:
@@ -64,12 +65,18 @@ Sampling an exponent uniformly from the nonzero residues `{1, ..., F.order d - 1
 * `Cslib.Crypto.PrimeOrderGroupFamily.closeTo_replicateFin_sampleNonzeroExp`:
   `r * ((F.order d)⁻¹ + 1 / 2 ^ n)` statistical closeness of `r` replicated `sampleNonzeroExp`
   draws cast into `ZMod (F.order d)` to uniform `Fin r → ZMod (F.order d)`.
+* `Cslib.Crypto.PrimeOrderGroupFamily.advantage_bind_uniform_units_le`: replacing a uniform draw
+  from `(ZMod (F.order d))ˣ` with a uniform draw from `ZMod (F.order d)` changes `Game.advantage` by
+  at most `(F.order d)⁻¹`.
 * `Cslib.Crypto.PrimeOrderGroupFamily.advantage_bind_sampleNonzeroExp_units_le`: replacing
   `sampleNonzeroExp` with a uniform draw from `(ZMod (F.order d))ˣ` changes `Game.advantage` by at
   most `1 / 2 ^ n`.
-* `Cslib.Crypto.PrimeOrderGroupFamily.advantage_bind_sampleNonzeroExp_le`: replacing
-  `sampleNonzeroExp` with a uniform draw from `ZMod (F.order d)` changes `Game.advantage` by at
-  most `(F.order d)⁻¹ + 1 / 2 ^ n`.
+* `Cslib.Crypto.PrimeOrderGroupFamily.advantage_bind_sampleNonzeroExp_le`,
+  `Cslib.Crypto.PrimeOrderGroupFamily.advantage_bind_sampleNonzeroExp_pair_le`,
+  `Cslib.Crypto.PrimeOrderGroupFamily.advantage_bind_sampleNonzeroExp_pair_units_le`: replacing one
+  or two `sampleNonzeroExp` draws (optionally paired with a uniform unit draw) with uniform draws
+  from `ZMod (F.order d)` changes `Game.advantage` by at most `(F.order d)⁻¹ + 1 / 2 ^ n`,
+  `2 * (F.order d)⁻¹ + 2 / 2 ^ n`, and `3 * (F.order d)⁻¹ + 2 / 2 ^ n`.
 -/
 
 public section
@@ -112,6 +119,18 @@ theorem mem_support_sampleNonzeroExp (n : ℕ) (d : F.Desc)
   rcases ht with ⟨raw, _, rfl⟩
   have hlt : raw % (F.order d - 1) < F.order d - 1 := Nat.mod_lt raw (by omega)
   omega
+
+/-- The support of `F.sampleNonzeroExp n d` is exact `{1, ..., F.order d - 1}`. -/
+theorem mem_support_sampleNonzeroExp_iff (n : ℕ) (d : F.Desc) {r : ℕ} :
+    r ∈ (ProbComp.eval (F.sampleNonzeroExp n d)).support ↔ 1 ≤ r ∧ r < F.order d := by
+  refine ⟨F.mem_support_sampleNonzeroExp n d, fun ⟨h1, hlt⟩ => ?_⟩
+  have hord : F.order d < 2 ^ (encNat (F.order d)).length := by
+    simpa only [encNat_apply, ← Nat.size_eq_bits_len] using Nat.lt_size_self (F.order d)
+  simp only [sampleNonzeroExp, ProbComp.sampleModNat, ProbComp.eval_map, PMF.mem_support_map_iff]
+  refine ⟨r - 1, ⟨r - 1, (ProbComp.mem_support_sampleBinaryNat_iff _ (r - 1)).mpr ?_,
+    Nat.mod_eq_of_lt (by omega)⟩, by omega⟩
+  exact ((Nat.sub_lt (by omega) zero_lt_one).trans (hlt.trans hord)).trans_le
+    (Nat.pow_le_pow_right (by omega) (Nat.le_add_left _ _))
 
 /-- Every output of `sampleNonzeroExp` casts to a nonzero element of `ZMod (F.order d)`. -/
 theorem natCast_ne_zero_of_mem_sampleNonzeroExp (n : ℕ) (d : F.Desc)
@@ -177,6 +196,23 @@ theorem advantage_bind_sampleNonzeroExp_units_le (n : ℕ) (d : F.Desc)
   simpa only [PMF.bind_map, Function.comp_def] using
     Game.advantage_bind_le_of_closeTo (F.closeTo_sampleNonzeroExp_units n d) k
 
+/-- Replacing a uniform unit draw from `(ZMod (F.order d))ˣ` (cast to `ZMod (F.order d)`) by a
+uniform residue draw from `ZMod (F.order d)` changes `Game.advantage` by at most
+`(F.order d : ℝ≥0)⁻¹`. -/
+theorem advantage_bind_uniform_units_le (d : F.Desc)
+    (k : ZMod (F.order d) → Game) :
+    Game.advantage
+      ((PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u => k (u : ZMod (F.order d)))
+      ((PMF.uniformOfFintype (ZMod (F.order d))).bind k) ≤
+      (F.order d : ℝ≥0)⁻¹ := by
+  have hq : (F.order d).Prime := F.prime_order d
+  have hsub : F.order d - (F.order d).totient = 1 := by
+    rw [Nat.totient_prime hq]
+    have := hq.two_le
+    omega
+  rw [Game.advantage_comm]
+  simpa only [hsub, Nat.cast_one, one_div] using Game.advantage_bind_units_le (F.order d) k
+
 /-- Replacing `sampleNonzeroExp n d` (cast to `ZMod (F.order d)`) by a uniform residue in
 `ZMod (F.order d)` changes `Game.advantage` by at most `(F.order d : ℝ≥0)⁻¹ + 1 / 2 ^ n`. -/
 theorem advantage_bind_sampleNonzeroExp_le (n : ℕ) (d : F.Desc)
@@ -185,21 +221,67 @@ theorem advantage_bind_sampleNonzeroExp_le (n : ℕ) (d : F.Desc)
       ((ProbComp.eval (F.sampleNonzeroExp n d)).bind fun r => k (r : ZMod (F.order d)))
       ((PMF.uniformOfFintype (ZMod (F.order d))).bind k) ≤
       (F.order d : ℝ≥0)⁻¹ + 1 / 2 ^ n := by
-  have hq : (F.order d).Prime := F.prime_order d
-  have hsub : F.order d - (F.order d).totient = 1 := by
-    rw [Nat.totient_prime hq]
-    have := hq.two_le
-    omega
-  have hunits :
-      Game.advantage
-        ((PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u => k (u : ZMod (F.order d)))
-        ((PMF.uniformOfFintype (ZMod (F.order d))).bind k) ≤ (F.order d : ℝ≥0)⁻¹ := by
-    rw [Game.advantage_comm]
-    simpa only [hsub, Nat.cast_one, one_div] using Game.advantage_bind_units_le (F.order d) k
   rw [add_comm]
   exact (Game.advantage_triangle _
     ((PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u => k (u : ZMod (F.order d))) _).trans
-    (add_le_add (F.advantage_bind_sampleNonzeroExp_units_le n d k) hunits)
+    (add_le_add (F.advantage_bind_sampleNonzeroExp_units_le n d k)
+      (F.advantage_bind_uniform_units_le d k))
+
+/-- Replacing two independent `sampleNonzeroExp n d` draws (cast to `ZMod (F.order d)`) by two
+independent uniform draws on `ZMod (F.order d)` changes `Game.advantage` by at most
+`2 * (F.order d : ℝ≥0)⁻¹ + 2 / 2 ^ n`. -/
+theorem advantage_bind_sampleNonzeroExp_pair_le (n : ℕ) (d : F.Desc)
+    (k : ZMod (F.order d) → ZMod (F.order d) → Game) :
+    Game.advantage
+      ((ProbComp.eval (F.sampleNonzeroExp n d)).bind fun a =>
+        (ProbComp.eval (F.sampleNonzeroExp n d)).bind fun b =>
+          k (a : ZMod (F.order d)) (b : ZMod (F.order d)))
+      ((PMF.uniformOfFintype (ZMod (F.order d))).bind fun α =>
+        (PMF.uniformOfFintype (ZMod (F.order d))).bind fun β => k α β) ≤
+      2 * (F.order d : ℝ≥0)⁻¹ + 2 / 2 ^ n := by
+  refine (Game.advantage_triangle _
+    ((PMF.uniformOfFintype (ZMod (F.order d))).bind fun α =>
+      (ProbComp.eval (F.sampleNonzeroExp n d)).bind fun b =>
+        k α (b : ZMod (F.order d))) _).trans ?_
+  have h1 := F.advantage_bind_sampleNonzeroExp_le n d fun α =>
+    (ProbComp.eval (F.sampleNonzeroExp n d)).bind fun b => k α (b : ZMod (F.order d))
+  have h2 := Game.advantage_bind_le_nnreal (PMF.uniformOfFintype (ZMod (F.order d))) _ _
+    fun α => F.advantage_bind_sampleNonzeroExp_le n d (k α)
+  exact (add_le_add h1 h2).trans_eq (by ring)
+
+/-- Replacing two independent `sampleNonzeroExp n d` draws and a uniform unit draw on
+`(ZMod (F.order d))ˣ` (all cast to `ZMod (F.order d)`) by three independent uniform draws on
+`ZMod (F.order d)` changes `Game.advantage` by at most `3 * (F.order d : ℝ≥0)⁻¹ + 2 / 2 ^ n`. -/
+theorem advantage_bind_sampleNonzeroExp_pair_units_le (n : ℕ) (d : F.Desc)
+    (k : ZMod (F.order d) → ZMod (F.order d) → ZMod (F.order d) → Game) :
+    Game.advantage
+      ((ProbComp.eval (F.sampleNonzeroExp n d)).bind fun a =>
+        (ProbComp.eval (F.sampleNonzeroExp n d)).bind fun b =>
+          (PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u =>
+            k (a : ZMod (F.order d)) (b : ZMod (F.order d)) (u : ZMod (F.order d)))
+      ((PMF.uniformOfFintype (ZMod (F.order d))).bind fun α =>
+        (PMF.uniformOfFintype (ZMod (F.order d))).bind fun β =>
+          (PMF.uniformOfFintype (ZMod (F.order d))).bind fun γ => k α β γ) ≤
+      3 * (F.order d : ℝ≥0)⁻¹ + 2 / 2 ^ n := by
+  refine (Game.advantage_triangle _
+    ((PMF.uniformOfFintype (ZMod (F.order d))).bind fun α =>
+      (PMF.uniformOfFintype (ZMod (F.order d))).bind fun β =>
+        (PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u =>
+          k α β (u : ZMod (F.order d))) _).trans ?_
+  have h1 := F.advantage_bind_sampleNonzeroExp_pair_le n d fun α β =>
+    (PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u => k α β (u : ZMod (F.order d))
+  have h2 : Game.advantage
+      ((PMF.uniformOfFintype (ZMod (F.order d))).bind fun α =>
+        (PMF.uniformOfFintype (ZMod (F.order d))).bind fun β =>
+          (PMF.uniformOfFintype (ZMod (F.order d))ˣ).bind fun u =>
+            k α β (u : ZMod (F.order d)))
+      ((PMF.uniformOfFintype (ZMod (F.order d))).bind fun α =>
+        (PMF.uniformOfFintype (ZMod (F.order d))).bind fun β =>
+          (PMF.uniformOfFintype (ZMod (F.order d))).bind fun γ => k α β γ) ≤
+      (F.order d : ℝ≥0)⁻¹ := by
+    peel_binds α β
+    exact F.advantage_bind_uniform_units_le d (k α β)
+  exact (add_le_add h1 h2).trans_eq (by ring)
 
 /-- `sampleNonzeroExp n d` lifted directly into `(ZMod (F.order d))ˣ` (mapping `0` to `1` off the
 support). -/

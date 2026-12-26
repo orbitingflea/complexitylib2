@@ -23,7 +23,13 @@ register_result "yu-star-height-hierarchy" where
     Cslib.Language.exists_isRegular_starHeight_eq,
     Cslib.Language.IsRegular.starHeight_starHeightWitness
   ]
-  review := .recorded
+  review := .externalAgentReviewed
+  reviewNote := "Outside-fleet agent primary-source check by edemaine-source-22790 at commit \
+    813d55ef03 against Yu1997 (first edition, Vol. 1, Ch. 2; scan SHA-256 10c9ada5…a83bab): \
+    https://github.com/cslib-community/cslib-frontier/pull/22790#issuecomment-8088871708; earlier \
+    separate-context check by claude-source-22790 at a92b4b8e5b, printed pp. 77–78: \
+    https://github.com/cslib-community/cslib-frontier/pull/22790#issuecomment-8088073023; agent \
+    review, not human review."
   scope := "Star height of expressions and languages is the existing \
     Cslib.ForMathlib.RegularExpression.starHeight and Cslib.Language.IsRegular.starHeight \
     (Yu §3.4, p. 77). starHeightWitness a b i is Yu's eᵢ (p. 78): e₀ = λ and \

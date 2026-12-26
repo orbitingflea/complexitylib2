@@ -92,11 +92,11 @@ def requirement (e : ℕ) : Set (List Bool) :=
 /-- Membership in requirement `e`, known at stage `n`: the clock of `e` on `w` is at most `n`, and
 the machine accepts within the clock. The clock is computed capped at `n + 1`, so that this is
 polynomial-time in `n` in unary. -/
-private def memReq (e n : ℕ) (w : List Bool) : Bool :=
+def memReq (e n : ℕ) (w : List Bool) : Bool :=
   decide (capPow (2 * w.length + 2) e (n + 1) ≤ n) &&
     decide (runIndexed e w (capPow (2 * w.length + 2) e (n + 1)) = ([eBit true], true))
 
-private theorem memReq_iff {e n : ℕ} {w : List Bool} :
+theorem memReq_iff {e n : ℕ} {w : List Bool} :
     memReq e n w = true ↔ clock e w.length ≤ n ∧ w ∈ requirement e := by
   rw [memReq, capPow_gate_iff fun t => decide (runIndexed e w t = ([eBit true], true))]
   simp [requirement]
@@ -125,7 +125,7 @@ def selected : Set (List Bool) := DelayedDiagonal.selected memReq d
 /-- **The core**: the selected words of `A`. -/
 def core (A : Set (List Bool)) : Set (List Bool) := DelayedDiagonal.core memReq d A
 
-private theorem computableInPolyTime_memReq :
+theorem computableInPolyTime_memReq :
     ComputableInPolyTime (fun p : ℕ × ℕ × List Bool => memReq p.1 p.2.1 p.2.2)
       (encProd encUnary (encProd encUnary encBits)) encBool := by
   fun_prop [memReq]

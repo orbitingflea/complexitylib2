@@ -8,6 +8,7 @@ module
 -- upstream: candidate
 
 public import CslibFrontier.Computability.Languages.Density
+public import CslibFrontier.Foundations.Combinatorics.Words.Power
 import CslibFrontier.Computability.Languages.RegularLanguage
 import CslibFrontier.Foundations.Data.List.CommonPrefix
 import CslibFrontier.Foundations.Data.Nat.PolynomialBound.Closure
@@ -89,7 +90,8 @@ private theorem singleton_mul_starChain (u x : List α) (l : List (List α × Li
   · exact singleton_mul_singleton u x
   · simp only [starChain, ← mul_assoc, singleton_mul_singleton]
 
-private theorem mem_starChain_cons {x y z w : List α} {l : List (List α × List α)} :
+/-- The words of `x y* z ⋯` are `x yᵉ v` with `v` a word of the rest of the chain. -/
+theorem mem_starChain_cons {x y z w : List α} {l : List (List α × List α)} :
     w ∈ starChain x ((y, z) :: l) ↔ ∃ e, ∃ v ∈ starChain z l, w = x ++ wordPow y e ++ v := by
   simp only [starChain, _root_.Language.mem_mul, Cslib.Language.mem_kstar_singleton_iff]
   constructor
@@ -172,7 +174,7 @@ private theorem setOf_mem_mul_subset (A B : _root_.Language α) (n : ℕ) :
 
 /-- The density of a concatenation is at most the convolution of the densities, when both
 languages have finitely many words of each length. -/
-private theorem density_mul_le {A B : _root_.Language α}
+theorem density_mul_le {A B : _root_.Language α}
     (hA : ∀ i, {u | u ∈ A ∧ u.length = i}.Finite) (hB : ∀ i, {v | v ∈ B ∧ v.length = i}.Finite)
     (n : ℕ) : density (A * B) n ≤ ∑ i ∈ range (n + 1), density A i * density B (n - i) := by
   refine (Set.ncard_le_ncard (setOf_mem_mul_subset A B n) (Set.Finite.biUnion
@@ -186,7 +188,7 @@ private theorem starChain_cons_eq (x y z : List α) (l : List (List α × List �
   rw [mul_one]
 
 /-- A language `x y₁* z₁ ⋯ y_m* z_m` has finitely many words of each length. -/
-private theorem finite_setOf_mem_starChain (x : List α) (l : List (List α × List α)) (n : ℕ) :
+theorem finite_setOf_mem_starChain (x : List α) (l : List (List α × List α)) (n : ℕ) :
     {w | w ∈ starChain x l ∧ w.length = n}.Finite := by
   induction l generalizing x n with
   | nil => exact (Set.finite_singleton x).subset fun _ hw => hw.1

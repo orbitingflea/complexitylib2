@@ -330,24 +330,18 @@ theorem succProbability_ckksInvErrorGame_shift_eq_one {m r ℓ : ℕ} (hr : r �
     (fun k => ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp (hrlk k))
     fun s_key rlk hkeys => ?_).trans_eq (by simp)
   refine PMF.toOuterMeasure_bind_le _ _ _ fun a =>
-    toOuterMeasure_shift_embed_bind_le (lvl := ℓ + (s + 1)) hm P inErrLaw shift z hin _
+    toOuterMeasure_shift_embed_bind_le hm (P.Δ_pos (ℓ + (s + 1))).ne' inErrLaw shift z hin _
       fun e_in hE => ?_
   let ct_x := encrypt (castPoly (q := P.q (ℓ + (s + 1))) s_key) a
     (encode hm (P.Δ (ℓ + (s + 1))) z) e_in
   have hdec := decrypt_ckksInv_error_le P (fun _ => hkeys) ct_x _
     (fun j => z j + (P.Δ (ℓ + (s + 1)) : ℂ)⁻¹ * embedInt (pow_ne_zero m two_ne_zero) shift j)
     (fun _ => hM_y) (fun _ => phase_encrypt _ _ _ _) (fun _ => hE) hnowrap r₀ hz'
-  set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
-    (ckksInv P rlk (s + 1) ℓ ct_x) r₀
-  set z' := z r₀ + (P.Δ (ℓ + (s + 1)) : ℂ)⁻¹ * embedInt (pow_ne_zero m two_ne_zero) shift r₀
-  have htri : ‖z'⁻¹ - (z r₀)⁻¹‖ ≤ ‖w - z'⁻¹‖ + ‖w - (z r₀)⁻¹‖ := by
-    rw [norm_sub_rev w]
-    exact norm_sub_le_norm_sub_add_norm_sub _ w (z r₀)⁻¹
   have hex : ∃ j : Fin (2 ^ m / 2), ε_out < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
       (castPoly (q := P.q ℓ) s_key) (ckksInv P rlk (s + 1) ℓ ct_x) j - (z j)⁻¹‖ :=
-    ⟨r₀, by
-      dsimp only [Nat.succ_eq_add_one] at hdev htri hdec
-      linarith⟩
+    ⟨r₀, norm_sub_triangle_of_lt hdec (by
+      dsimp only [Nat.succ_eq_add_one] at hdev
+      rwa [add_assoc] at hdev)⟩
   simp only [pmf_norm, PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff,
     decide_eq_false_iff_not]
   exact (ite_eq_right (not_not.mpr hex)).le
@@ -530,7 +524,7 @@ theorem succProbability_ckksDivErrorGame_shift_eq_one {m r ℓ : ℕ}
     (fun k => ThresholdFHE.toOuterMeasure_bad_le_zero_of_supp (hrlk k))
     fun s_key rlk hkeys => ?_).trans_eq (by simp)
   refine PMF.toOuterMeasure_bind_le _ _ _ fun a_a =>
-    toOuterMeasure_shift_embed_bind_le (lvl := ℓ + 1) hm P aErrLaw shift a ha_supp _
+    toOuterMeasure_shift_embed_bind_le hm (P.Δ_pos (ℓ + 1)).ne' aErrLaw shift a ha_supp _
       fun e_a hEa => ?_
   let ct_a := encrypt (castPoly (q := P.q (ℓ + 1)) s_key) a_a (encode hm (P.Δ (ℓ + 1)) a) e_a
   set a' := fun j => a j + (P.Δ (ℓ + 1) : ℂ)⁻¹ * embedInt (pow_ne_zero m two_ne_zero) shift j
@@ -542,13 +536,9 @@ theorem succProbability_ckksDivErrorGame_shift_eq_one {m r ℓ : ℕ}
       (PMF.pure (decide (∃ j : Fin (2 ^ m / 2),
         ε_out < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
           ct_out j - a j / b j‖))).toOuterMeasure {false} ≤ 0 := by
-    set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key) ct_out r₀
-    have htri : ‖a' r₀ / b r₀ - a r₀ / b r₀‖ ≤ ‖w - a' r₀ / b r₀‖ + ‖w - a r₀ / b r₀‖ := by
-      rw [norm_sub_rev w]
-      exact norm_sub_le_norm_sub_add_norm_sub _ w (a r₀ / b r₀)
     have hex : ∃ j : Fin (2 ^ m / 2), ε_out < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
         (castPoly (q := P.q ℓ) s_key) ct_out j - a j / b j‖ :=
-      ⟨r₀, by linarith⟩
+      ⟨r₀, norm_sub_triangle_of_lt hdec (by rwa [add_assoc] at hdev)⟩
     simp only [PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff, decide_eq_false_iff_not]
     exact (ite_eq_right (not_not.mpr hex)).le
   cases r with

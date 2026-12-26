@@ -325,9 +325,11 @@ end Metric
 
 /-! ### Steiner Systems and Lloyd's Polynomial -/
 
-/-- A *Steiner system `S(t, k, v)`* on `Fin v`: a family `ℬ` of `k`-subsets of `Fin v` such that
-every `t`-subset of `Fin v` is contained in a unique block `B ∈ ℬ`. -/
+/-- A *Steiner system `S(t, k, v)`* on `Fin v`: a family `ℬ` of `k`-subsets of `Fin v` with
+nontrivial parameters `0 < t < k < v` such that every `t`-subset of `Fin v` is contained in a
+unique block `B ∈ ℬ`. -/
 @[expose] def IsSteinerSystem (t k v : ℕ) (ℬ : Finset (Finset (Fin v))) : Prop :=
+  0 < t ∧ t < k ∧ k < v ∧
   (∀ B ∈ ℬ, B.card = k) ∧
   ∀ T : Finset (Fin v), T.card = t → ∃! B : Finset (Fin v), B ∈ ℬ ∧ T ⊆ B
 
@@ -335,11 +337,12 @@ every `t`-subset of `Fin v` is contained in a unique block `B ∈ ℬ`. -/
 private lemma card_mul_choose_of_isSteinerSystem {t k v : ℕ} {ℬ : Finset (Finset (Fin v))}
     (hS : IsSteinerSystem t k v ℬ) :
     ℬ.card * k.choose t = v.choose t := by
+  rcases hS with ⟨_, _, _, hcard, huniq⟩
   calc ℬ.card * k.choose t
       = ∑ B ∈ ℬ, ∑ T ∈ (univ : Finset (Fin v)).powersetCard t, if T ⊆ B then 1 else 0 := by
         rw [← smul_eq_mul, ← Finset.sum_const]
         refine Finset.sum_congr rfl fun B hB => ?_
-        rw [← Finset.card_filter, ← hS.1 B hB, ← Finset.card_powersetCard]
+        rw [← Finset.card_filter, ← hcard B hB, ← Finset.card_powersetCard]
         congr 1
         ext T
         simp only [mem_filter, mem_powersetCard, subset_univ, true_and, and_comm]
@@ -349,19 +352,21 @@ private lemma card_mul_choose_of_isSteinerSystem {t k v : ℕ} {ℬ : Finset (Fi
     _ = v.choose t := by
         have hterm : ∀ T ∈ (univ : Finset (Fin v)).powersetCard t,
             (ℬ.filter fun B => T ⊆ B).card = 1 := fun T hT => by
-          obtain ⟨B, ⟨hBℬ, hTB⟩, huniq⟩ := hS.2 T (Finset.mem_powersetCard.mp hT).2
+          obtain ⟨B, ⟨hBℬ, hTB⟩, hBuniq⟩ := huniq T (Finset.mem_powersetCard.mp hT).2
           exact Finset.card_eq_one.mpr ⟨B, by
             ext B'
             simp only [mem_filter, mem_singleton]
-            exact ⟨huniq B', fun h => h ▸ ⟨hBℬ, hTB⟩⟩⟩
+            exact ⟨hBuniq B', fun h => h ▸ ⟨hBℬ, hTB⟩⟩⟩
         rw [Finset.sum_congr rfl hterm, Finset.sum_const, smul_eq_mul, mul_one]
         simp
 
 /-- Exact block count of a Steiner system `S(t, k, v)` given a witness `b * C(k, t) = C(v, t)`. -/
 lemma card_of_isSteinerSystem_eq {t k v b : ℕ} {ℬ : Finset (Finset (Fin v))}
-    (hS : IsSteinerSystem t k v ℬ) (hpos : 0 < k.choose t) (heq : b * k.choose t = v.choose t) :
+    (hS : IsSteinerSystem t k v ℬ) (heq : b * k.choose t = v.choose t) :
     ℬ.card = b :=
-  Nat.eq_of_mul_eq_mul_right hpos ((card_mul_choose_of_isSteinerSystem hS).trans heq.symm)
+  let ⟨_, htk, _⟩ := hS
+  Nat.eq_of_mul_eq_mul_right (Nat.choose_pos htk.le)
+    ((card_mul_choose_of_isSteinerSystem hS).trans heq.symm)
 
 /-- Lloyd's polynomial `Ψ_e(X; n, q) = ∑_{j=0}^e K_j(X; n, q) ∈ ℚ[X]`. -/
 @[expose] noncomputable def lloydPoly (q n e : ℕ) : Polynomial ℚ :=
@@ -576,10 +581,12 @@ lemma exists_puncture_closest_codeword {F : Type u} [Semiring F] [Fintype F] [De
   rw [codeWordDist_zero, codeWordDist_zero, codeWordDist_comm _ z] at htri
   exact ⟨c, hcC, hdist, hc_ne, by omega, codeWordWeight_puncture_add_one p c⟩
 
-/-- Supports of weight-`k` codewords in `C` form a Steiner system `S(t, k, v)` whenever every
-`t`-subset lies in the support of a weight-`k` codeword with unique support. -/
+/-- Supports of weight-`k` codewords in `C` form a Steiner system `S(t, k, v)` whenever
+`0 < t < k < v` and every `t`-subset lies in the support of a weight-`k` codeword with unique
+support. -/
 lemma isSteinerSystem_codeword_supports {α : Type u} {S : Type*} [Zero α] [Fintype α]
     [DecidableEq α] {t k v : ℕ} [SetLike S (Fin v → α)] (C : S) [DecidablePred (· ∈ C)]
+    (ht : 0 < t) (htk : t < k) (hkv : k < v)
     (hex : ∀ T : Finset (Fin v), T.card = t →
       ∃ c ∈ C, codeWordWeight c = k ∧ T ⊆ univ.filter fun i => c i ≠ 0)
     (huniq : ∀ T : Finset (Fin v), T.card = t → ∀ c₁ c₂ : Fin v → α,
@@ -589,7 +596,7 @@ lemma isSteinerSystem_codeword_supports {α : Type u} {S : Type*} [Zero α] [Fin
     IsSteinerSystem t k v
       ((univ.filter fun c : Fin v → α => c ∈ C ∧ codeWordWeight c = k).image
         fun c => univ.filter fun i : Fin v => c i ≠ 0) := by
-  refine ⟨fun B hB => ?_, fun T hTcard => ?_⟩
+  refine ⟨ht, htk, hkv, fun B hB => ?_, fun T hTcard => ?_⟩
   · obtain ⟨c, hc, rfl⟩ := Finset.mem_image.mp hB
     exact (Finset.mem_filter.mp hc).2.2
   · obtain ⟨c, hcC, hwc, hTsub⟩ := hex T hTcard

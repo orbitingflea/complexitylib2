@@ -356,18 +356,11 @@ theorem succProbability_ckksChebBSGSErrorGame_noiseShift_eq_one {m b s ℓ : ℕ
     (encode hm (P.Δ (ℓ + b + s + 1)) (fun r => (x r : ℂ))) (e₀ + k • 1)
   have hdec := decrypt_ckksChebBSGS_error_le P s_key rlk hkeys c ct_x _
     (fun r => x r + (k : ℝ) / P.Δ (ℓ + b + s + 1)) (phase_encrypt _ _ _ _) hx' hE hnowrap r₀
-  set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
-    (ckksChebBSGS P rlk b s ℓ c ct_x) r₀
-  have htri : ‖((chebSum c (x r₀ + (k : ℝ) / P.Δ (ℓ + b + s + 1)) : ℝ) : ℂ) - target r₀‖ ≤
-      ‖w - ((chebSum c (x r₀ + (k : ℝ) / P.Δ (ℓ + b + s + 1)) : ℝ) : ℂ)‖ +
-      ‖w - target r₀‖ := by
-    rw [norm_sub_rev w]
-    exact norm_sub_le_norm_sub_add_norm_sub _ w (target r₀)
   have hex : ∃ r : Fin (2 ^ m / 2),
       ε_target < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
         (ckksChebBSGS P rlk b s ℓ c (encrypt (castPoly (q := P.q (ℓ + b + s + 1)) s_key) a
           (encode hm (P.Δ (ℓ + b + s + 1)) (fun r => (x r : ℂ))) (e₀ + k • 1))) r - target r‖ :=
-    ⟨r₀, by linarith⟩
+    ⟨r₀, norm_sub_triangle_of_lt hdec hdev⟩
   simp only [pmf_norm, PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff,
     decide_eq_false_iff_not, hex, not_true_eq_false, ↓reduceIte, le_rfl]
 

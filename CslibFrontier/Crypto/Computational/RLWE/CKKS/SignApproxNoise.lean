@@ -175,7 +175,7 @@ private theorem toOuterMeasure_real_shift_bind_le {m lvl : ℕ} (hm : 1 ≤ m) (
     (errLaw.bind fun e₀ => cont (e₀ + shift • (1 : Negacyclic ℤ (2 ^ m)))).toOuterMeasure {false} ≤
       0 := by
   simpa only [PMF.bind_map, Function.comp_def] using
-    toOuterMeasure_shift_embed_bind_le hm P errLaw (shift • 1) (fun j => (x j : ℂ))
+    toOuterMeasure_shift_embed_bind_le hm (P.Δ_pos lvl).ne' errLaw (shift • 1) (fun j => (x j : ℂ))
       (fun e he => not_not.mp (Set.disjoint_left.mp
         ((PMF.toOuterMeasure_apply_eq_zero_iff _ _).mp (nonpos_iff_eq_zero.mp herr)) he))
       cont fun e_in hE => hgood e_in fun r => by simpa only [real_shift_slot_eq] using hE r
@@ -457,19 +457,12 @@ theorem succProbability_ckksIterSignErrorGame_noiseShift_eq_one {m k₁ k₂ ℓ
         (encode hm (P.Δ (ℓ + 3 * (k₁ + k₂))) (fun r => (x r : ℂ))) e_in)
       _ (fun r => x r + (shift : ℝ) / P.Δ (ℓ + 3 * (k₁ + k₂)))
       (phase_encrypt _ _ _ _) hx' hE hnowrap hk₁ r₀ hr₀'
-    set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
-      (ckksIterSign P rlk (k₁ + k₂) ℓ (encrypt (castPoly (q := P.q (ℓ + 3 * (k₁ + k₂))) s_key) a
-        (encode hm (P.Δ (ℓ + 3 * (k₁ + k₂))) (fun r => (x r : ℂ))) e_in)) r₀
-    set t' : ℂ := ((if 0 < x r₀ + (shift : ℝ) / P.Δ (ℓ + 3 * (k₁ + k₂)) then 1 else -1 : ℝ) : ℂ)
-    set t₀ : ℂ := ((if 0 < x r₀ then 1 else -1 : ℝ) : ℂ)
-    have htri : ‖t' - t₀‖ ≤ ‖w - t'‖ + ‖w - t₀‖ := by
-      rw [norm_sub_rev w]
-      exact norm_sub_le_norm_sub_add_norm_sub t' w t₀
     have hex : ∃ r : Fin (2 ^ m / 2), δ ≤ |x r| ∧
         ε_target < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
           (ckksIterSign P rlk (k₁ + k₂) ℓ (encrypt (castPoly (q := P.q (ℓ + 3 * (k₁ + k₂)))
             s_key) a (encode hm (P.Δ (ℓ + 3 * (k₁ + k₂))) (fun r => (x r : ℂ))) e_in)) r -
-          ((if 0 < x r then 1 else -1 : ℝ) : ℂ)‖ := ⟨r₀, hr₀, by linarith⟩
+          ((if 0 < x r then 1 else -1 : ℝ) : ℂ)‖ :=
+      ⟨r₀, hr₀, norm_sub_triangle_of_lt hdec (by rwa [add_assoc] at hdev)⟩
     simp only [pmf_norm, PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff,
       decide_eq_false_iff_not, hex, not_true_eq_false, ↓reduceIte, le_rfl]
   by_cases hk0 : k₁ + k₂ = 0
@@ -773,18 +766,11 @@ theorem succProbability_ckksCompareErrorGame_noiseShift_eq_one {m k₁ k₂ ℓ 
                 have hdec := decrypt_ckksCompare_error_le P s_key rlk k₁ k₂ ℓ hkeys ct_a ct_b
                   _ _ (fun r => a r + (shift : ℝ) / P.Δ (ℓ + 3 * (k₁ + k₂ + 1))) b
                   (phase_encrypt _ _ _ _) (phase_encrypt _ _ _ _) hab' hEa hEb hnowrap hk₁ r₀ hr₀'
-                set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
-                  (castPoly (q := P.q ℓ) s_key) (ckksCompare P rlk (k₁ + k₂) ℓ ct_a ct_b) r₀
-                set t' : ℂ := ((if b r₀ < a r₀ + (shift : ℝ) / P.Δ (ℓ + 3 * (k₁ + k₂ + 1))
-                  then 1 else 0 : ℝ) : ℂ)
-                set t₀ : ℂ := ((if b r₀ < a r₀ then 1 else 0 : ℝ) : ℂ)
-                have htri : ‖t' - t₀‖ ≤ ‖w - t'‖ + ‖w - t₀‖ := by
-                  rw [norm_sub_rev w]
-                  exact norm_sub_le_norm_sub_add_norm_sub t' w t₀
                 have hex : ∃ r : Fin (2 ^ m / 2), δ ≤ |a r - b r| ∧
                     ε_target < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
                       (castPoly (q := P.q ℓ) s_key) (ckksCompare P rlk (k₁ + k₂) ℓ ct_a ct_b) r -
-                      ((if b r < a r then 1 else 0 : ℝ) : ℂ)‖ := ⟨r₀, hr₀, by linarith⟩
+                      ((if b r < a r then 1 else 0 : ℝ) : ℂ)‖ :=
+                  ⟨r₀, hr₀, norm_sub_triangle_of_lt hdec (by rwa [add_assoc] at hdev)⟩
                 dsimp only [ct_a, ct_b] at hex
                 simp only [PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff,
                   decide_eq_false_iff_not, hex, not_true_eq_false, ↓reduceIte, le_rfl]).trans
@@ -951,17 +937,11 @@ theorem succProbability_ckksReluErrorGame_noiseShift_eq_one {m k₁ k₂ ℓ : �
             have hdec := decrypt_ckksRelu_error_le P s_key rlk k₁ k₂ ℓ hkeys ct_x
               _ (fun r => x r + (shift : ℝ) / P.Δ (ℓ + 1 + 3 * (k₁ + k₂ + 1)))
               (phase_encrypt _ _ _ _) hx' hE hnowrap hk₁ r₀
-            set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
-              (castPoly (q := P.q ℓ) s_key) (ckksRelu P rlk (k₁ + k₂) ℓ ct_x) r₀
-            set t' : ℂ := ((max (x r₀ + (shift : ℝ) / P.Δ (ℓ + 1 + 3 * (k₁ + k₂ + 1))) 0 : ℝ) : ℂ)
-            set t₀ : ℂ := ((max (x r₀) 0 : ℝ) : ℂ)
-            have htri : ‖t' - t₀‖ ≤ ‖w - t'‖ + ‖w - t₀‖ := by
-              rw [norm_sub_rev w]
-              exact norm_sub_le_norm_sub_add_norm_sub t' w t₀
             have hex : ∃ r : Fin (2 ^ m / 2),
                 ε_target < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
                   (castPoly (q := P.q ℓ) s_key) (ckksRelu P rlk (k₁ + k₂) ℓ ct_x) r -
-                  ((max (x r) 0 : ℝ) : ℂ)‖ := ⟨r₀, by linarith⟩
+                  ((max (x r) 0 : ℝ) : ℂ)‖ :=
+              ⟨r₀, norm_sub_triangle_of_lt hdec (by rwa [add_assoc] at hdev)⟩
             dsimp only [ct_x] at hex
             simp only [PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff,
               decide_eq_false_iff_not, hex, not_true_eq_false, ↓reduceIte, le_rfl]).trans_eq

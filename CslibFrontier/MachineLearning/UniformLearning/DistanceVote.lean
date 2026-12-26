@@ -70,16 +70,6 @@ theorem lowDegreeHypothesis_eq_signRound_distance_vote (t : ℕ)
   refine congrArg (· / (m : ℝ)) (sum_congr rfl fun i _ => ?_)
   rw [← mul_sum, sum_chi_le_eq_sum_krawtchouk, mul_comm]
 
-private theorem card_le_two_add_sq_pow (t : ℕ) :
-    #{S : Finset ι | #S ≤ t} ≤ 2 + (Fintype.card ι ^ t) ^ 2 := by
-  by_cases hn : Fintype.card ι ≤ 1
-  · refine (card_filter_le _ _).trans ?_
-    rw [card_univ, Fintype.card_finset]
-    exact (Nat.pow_le_pow_right (by decide : 0 < 2) hn).trans (by simp)
-  refine (card_filter_card_le_le_pow t).trans (le_add_left ?_)
-  rw [pow_right_comm]
-  exact Nat.pow_le_pow_left (by nlinarith) _
-
 variable [DecidableEq ι]
 
 /-- **One batch suffices** [O'Donnell, Exercise 3.41(a)][ODonnell2014]. For the
@@ -99,7 +89,7 @@ theorem uniform_exists_abs_empiricalCoeff_sub_ge_sqrt_le (t : ℕ)
   have hN : 1 ≤ N := Nat.one_le_cast.2 (card_filter_card_le_pos t)
   have hN' : N ≤ 2 + ((Fintype.card ι : ℝ) ^ t) ^ 2 := by
     change (#T : ℝ) ≤ _
-    exact_mod_cast card_le_two_add_sq_pow (ι := ι) t
+    exact_mod_cast card_lowDegreeMasks_le_two_add_sq_pow (ι := ι) t
   have hlog : 8 * N / ε * Real.log (2 * N / (1 / 10)) ≤ m := by
     refine le_trans (mul_le_mul_of_nonneg_left (Real.log_le_self (by positivity)) (by positivity))
       (le_trans ?_ hm)

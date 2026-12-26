@@ -504,7 +504,7 @@ theorem succProbability_ckksMatMulErrorGame_shift_eq_one {m r ℓ : ℕ} (P : Le
     (P.Δ (ℓ + 3) : ℂ)⁻¹ *
       embedInt (pow_ne_zero m two_ne_zero) shift (finCongr hr (finProdFinEquiv (i, j)))
   refine PMF.toOuterMeasure_bind_le _ _ _ fun a_A =>
-    toOuterMeasure_shift_embed_bind_le (lvl := ℓ + 3) hm P aErrLaw shift
+    toOuterMeasure_shift_embed_bind_le hm (P.Δ_pos (ℓ + 3)).ne' aErrLaw shift
       (matToVec A ∘ (finCongr hr).symm) hA _ fun e_A hEA => ?_
   refine PMF.toOuterMeasure_bind_le _ _ _ fun a_B =>
     (PMF.toOuterMeasure_bind_le_add bErrLaw _ _ {false} 0 fun e_B _ heB => ?_).trans
@@ -530,16 +530,10 @@ theorem succProbability_ckksMatMulErrorGame_shift_eq_one {m r ℓ : ℕ} (P : Le
   have hdec := decrypt_ckksMatMul_error_le P ℓ hr s_key keys diags hkeys hdiags ct_A ct_B _ _
     A' B (fun _ => phase_encrypt _ _ _ _) (fun _ => phase_encrypt _ _ _ _)
     hM_A hM_B hEA' hEB (fun _ => hnowrap) i₀ j₀
-  set w := decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ) (castPoly (q := P.q ℓ) s_key)
-    (ckksMatMul P ℓ hr keys diags ct_A ct_B) (finCongr hr (finProdFinEquiv (i₀, j₀)))
-  have htri : ‖(A' * B) i₀ j₀ - (A * B) i₀ j₀‖ ≤
-      ‖w - (A' * B) i₀ j₀‖ + ‖w - (A * B) i₀ j₀‖ := by
-    rw [norm_sub_rev w]
-    exact norm_sub_le_norm_sub_add_norm_sub _ w ((A * B) i₀ j₀)
   have hex : ∃ i j : Fin r, ε_out < ‖decrypt (pow_ne_zero m two_ne_zero) (P.Δ ℓ)
       (castPoly (q := P.q ℓ) s_key) (ckksMatMul P ℓ hr keys diags ct_A ct_B)
       (finCongr hr (finProdFinEquiv (i, j))) - (A * B) i j‖ :=
-    ⟨i₀, j₀, by linarith⟩
+    ⟨i₀, j₀, norm_sub_triangle_of_lt hdec hdev⟩
   simp only [PMF.toOuterMeasure_pure_apply, Set.mem_singleton_iff, decide_eq_false_iff_not]
   exact (ite_eq_right (not_not.mpr hex)).le
 

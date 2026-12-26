@@ -340,7 +340,9 @@ private theorem pow_mul_krawtchoukInt_eq_sum_powersetCard (x y : Fin n → α) (
     sum_powersetCard_inter_card D k fun j =>
       (Fintype.card α : ℤ) ^ k * ((-1 : ℤ) ^ j * ((Fintype.card α : ℤ) - 1) ^ (k - j)),
     card_compl, Fintype.card_fin]
-  sum_ring [krawtchoukInt, vecHammingDist, D]
+  have hle : vecHammingDist x y ≤ n := (card_filter_le _ _).trans (by simp)
+  rw [krawtchoukInt_eq_sum_of_le _ hle]
+  sum_ring [vecHammingDist, D]
 
 /-- All-alphabet MacWilliams–Delsarte `ℤ`-positivity [Delsarte1973]: for every finite alphabet
 `α`, unrestricted code `C : Finset (Fin n → α)`, and `k : ℕ`,
@@ -384,7 +386,8 @@ theorem card_code_le_delsarte_rat {d : ℕ}
     · rcases Nat.eq_zero_or_pos k with rfl | hkpos
       · exact hc0.le
       · exact hck k (mem_Icc.mpr ⟨hkpos, Nat.lt_succ_iff.mp (mem_range.mp hk)⟩)
-    · rw [krawtchoukInt, sum_range_succ', sum_eq_zero fun _ _ => by simp, zero_add]
+    · rw [krawtchoukInt_eq_sum_of_le _ (Nat.zero_le n), sum_range_succ',
+        sum_eq_zero fun _ _ => by simp, zero_add]
       simp only [pow_zero, Nat.sub_zero, Nat.choose_self, Nat.cast_one, one_mul, mul_one]
       exact_mod_cast mul_nonneg (pow_nonneg (by omega : (0 : ℤ) ≤ (q : ℤ) - 1) k)
         (Nat.cast_nonneg _)

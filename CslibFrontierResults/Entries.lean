@@ -8256,8 +8256,9 @@ register_result "cramer-shoup-ddh-cca" where
     uniform on Z_q) and sample the three secret-key pairs with sampleCramerShoupNonzeroSK \
     (each pair within 1/q + 2/2^n of uniform on Z_q^2, ensuring non-identity public-key \
     elements u, h, h₁, h₂ for every prime order q ≥ 2), encryption validates canonical \
-    public-key framing and non-identity components via isWellFormedCramerShoupPublicKey \
-    (returning [] on malformed or degenerate public keys), and deterministic polynomial-time \
+    public-key framing, canonical group membership (F.isElem) of u, h, h₁, h₂, and \
+    non-identity components via isWellFormedCramerShoupPublicKey (returning [] on malformed, \
+    non-subgroup, or degenerate public keys), and deterministic polynomial-time \
     decryption checks canonical secret-key framing, canonical ranges and non-degeneracy \
     (isValidCramerShoupSK), ciphertext framing, group membership of v, w and e, and \
     non-identity v and w. The premises 0 < m n ≤ q(d n) with 1/m n negligible add no \

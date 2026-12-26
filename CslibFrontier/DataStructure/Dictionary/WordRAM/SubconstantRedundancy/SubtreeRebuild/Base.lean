@@ -1061,9 +1061,10 @@ theorem mirrorSub3Seed_raw_spec
         (congrArg₂ (fun c i => c * (i + 4)) (ite_eq_left h1 : dℓ.tableCap = P.tableCap ℓ)
           (ite_eq_left h1 : dℓ.idBits = P.idBits ℓ))
     have hdst_eq : seedDstOf arg dℓ = dst :=
-      congrArg₂ (fun rel sn => sub3BaseOffOf P + (u.val / 2 ^ cb) *
+      (congrArg₂ (fun rel sn => sub3BaseOffOf P + (u.val / 2 ^ cb) *
           sub3TotalBits P (leafSubBitsOf P) + rel + (u.val % 2 ^ cb) * sn)
-        (ite_eq_left h3 : dℓ.sub3RelOff = sub3RelOff P (leafSubBitsOf P) ℓ) hsn_eq
+        (ite_eq_left h3 : dℓ.sub3RelOff = sub3RelOff P (leafSubBitsOf P) ℓ) hsn_eq).trans
+        (sub3NodeOff_eq P (u.val / 2 ^ cb) ℓ (u.val % 2 ^ cb)).symm
     have hd : readLevelDescPure ⟨arg.env.ip.streamBase, arg.env.ip.descBaseOff,
         arg.env.ip.descFieldBits, arg.env.ip.w, arg.level⟩ s.mem = dℓ := hdesc h3
     refine ⟨⟨hctx.two_le_w, hℓ, fun _ => ?_⟩, ?_⟩
