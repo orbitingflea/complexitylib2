@@ -65,6 +65,8 @@ every referenced host port to lie outside `F.resize`).
 * `BitLayout.readBitSlice_eq_of_modifies`, `BitLayout.readBitSlice_eq_of_modifies_of_fits`:
   recovery of in-frontier `readBitSlice` equality inside one span (for `k ≤ w` with no word-fit
   assumption, and for arbitrary `k` when the second backing word fits in `w` bits).
+* `Cslib.WordRAM.AddressSpace.ofMem_bounded`: boundedness of `AddressSpace.ofMem w fr mem` when
+  every cell strictly below `fr` fits in `w` bits.
 -/
 
 public section
@@ -75,6 +77,12 @@ namespace Cslib.WordRAM.AddressSpace
 zero-filling every cell at or above `fr`. -/
 @[expose] def ofMem (w fr : ℕ) (mem : ℕ → ℕ) : AddressSpace :=
   ⟨w, fr, fun a => if a < fr then mem a else 0⟩
+
+/-- `ofMem w fr mem` is bounded whenever every cell strictly below `fr` fits in `w` bits. -/
+theorem ofMem_bounded {w fr : ℕ} {mem : ℕ → ℕ} (hm : ∀ a < fr, Fits w (mem a)) :
+    (ofMem w fr mem).Bounded :=
+  ⟨fun a (ha : a < fr) => Eq.mpr (congrArg (Fits w) (ite_eq_left ha)) (hm a ha),
+    fun a (ha : fr ≤ a) => ite_eq_right (Nat.not_lt_of_ge ha)⟩
 
 /-- Flatten an `AddressSpace` into a little-endian `1`-bit `AddressSpace` of frontier
 `t.frontier * t.width` (empty when `t.width = 0`), zero-filling at or above the frontier. -/

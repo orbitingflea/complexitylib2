@@ -51,10 +51,11 @@ yet connected to an operational Word-RAM dictionary state or program, nor to `Sc
 * `layoutTotalBits_le_infoBits_add`, `totalSpaceWords_le`: intermediate bit- and word-footprint
   bounds of `infoBits U V n + O(R)` bits plus `O(1)` words across `ValidRegime` (`0 < w` for word
   counts).
-* `validRegime_eight_mul_n_mul_w_lt_two_pow`, `fits_layoutTotalBits_and_space`: arithmetic
-  Word-RAM `w`-fit and `< 8 * n * w` word-count bounds for `layoutTotalBits` and
-  `totalSpaceWords` whenever `U ≤ 2 ^ w` (and `V ≤ 2 ^ w` for `fits_layoutTotalBits_and_space`),
-  with no extra lower bound on `w`.
+* `validRegime_eight_mul_n_mul_w_lt_two_pow`, `infoBits_le_two_mul_mul`,
+  `fits_layoutTotalBits_and_space`: arithmetic Word-RAM `w`-fit, `infoBits U V n ≤ 2 * n * w`,
+  and `< 8 * n * w` word-count bounds for `layoutTotalBits` and `totalSpaceWords` whenever
+  `U ≤ 2 ^ w` (and `V ≤ 2 ^ w` for `infoBits_le_two_mul_mul` and
+  `fits_layoutTotalBits_and_space`), with no extra lower bound on `w`.
 * `forestBitOff_lt_layoutTotalBits`: strict containment `forestBitOffOf (canonicalSchedule h) <
   layoutTotalBits h`.
 
@@ -337,6 +338,17 @@ theorem validRegime_eight_mul_n_mul_w_lt_two_pow {U V n R p_min q_min p_max q_ma
     calc 8 * n * w < 2 ^ (w - k) * 2 ^ k := Nat.mul_lt_mul'' hn_lt hw_lt
       _ = 2 ^ w := by rw [← Nat.pow_add, Nat.sub_add_cancel (Nat.div_le_self w 2)]
 
+/-- Whenever `U ≤ 2 ^ w` and `V ≤ 2 ^ w`, the information-theoretic bit count `infoBits U V n` is
+at most `2 * n * w` (for all `n` and `w`, including `w = 0`). -/
+theorem infoBits_le_two_mul_mul {U V n w : ℕ} (hU : U ≤ 2 ^ w) (hV : V ≤ 2 ^ w) :
+    infoBits U V n ≤ 2 * n * w := by
+  dsimp only [infoBits, Minimap.infoBits]
+  refine Nat.clog_le_of_le_pow ?_
+  have h1 : U.choose n * V ^ n ≤ (2 ^ w) ^ n * (2 ^ w) ^ n :=
+    Nat.mul_le_mul ((U.choose_le_pow n).trans (Nat.pow_le_pow_left hU n))
+      (Nat.pow_le_pow_left hV n)
+  rwa [← Nat.pow_mul, ← Nat.pow_add, show w * n + w * n = 2 * n * w by ring] at h1
+
 /-- Arithmetic word-fit of `layoutTotalBits h` (`< 4 * n * w < 2 ^ w`, hence
 `Fits w (layoutTotalBits h)`) and word-count bound `totalSpaceWords h w < 8 * n * w` (which
 together with `validRegime_eight_mul_n_mul_w_lt_two_pow` yields `Fits w (totalSpaceWords h w)`)
@@ -348,16 +360,7 @@ theorem fits_layoutTotalBits_and_space {U V n R p_min q_min p_max q_max w : ℕ}
     totalSpaceWords h w < 8 * n * w := by
   have h8nw := validRegime_eight_mul_n_mul_w_lt_two_pow h hU
   have hn2 := h.two_le_n
-  have hinfo_V : infoBits U V n ≤ 2 * n * w := by
-    dsimp only [infoBits, Minimap.infoBits]
-    have hU_pow : U.choose n ≤ 2 ^ (n * w) :=
-      (U.choose_le_pow n).trans ((Nat.pow_le_pow_left hU n).trans_eq
-        (by rw [← Nat.pow_mul, Nat.mul_comm]))
-    have hV_pow : V ^ n ≤ 2 ^ (n * w) :=
-      (Nat.pow_le_pow_left hV n).trans_eq (by rw [← Nat.pow_mul, Nat.mul_comm])
-    refine Nat.clog_le_of_le_pow ?_
-    calc U.choose n * V ^ n ≤ 2 ^ (n * w) * 2 ^ (n * w) := Nat.mul_le_mul hU_pow hV_pow
-      _ = 2 ^ (2 * n * w) := (Nat.pow_add 2 (n * w) (n * w)).symm.trans (congrArg (2 ^ ·) (by ring))
+  have hinfo_V : infoBits U V n ≤ 2 * n * w := infoBits_le_two_mul_mul hU hV
   have hw_big : 2560000 * 4 < w := by
     have hp := h.mul_param_le_log le_rfl
     have hn_lt_2w : n < 2 ^ w := by
