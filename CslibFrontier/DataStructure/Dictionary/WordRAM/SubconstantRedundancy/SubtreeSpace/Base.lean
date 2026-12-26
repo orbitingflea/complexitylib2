@@ -204,8 +204,7 @@ on `seedPort`. -/
   let vb := Nat.clog 2 P.valBound
   let pv := P.rootValPoolCap * vb
   let cb := cumBranchFrom P 3 ℓ
-  let s3Off := (u / 2 ^ cb) * sub3TotalBits P (leafSubBitsOf P) +
-    sub3RelOff P (leafSubBitsOf P) ℓ + (u % 2 ^ cb) * sub3NodeBits P (leafSubBitsOf P) ℓ
+  let s3Off := sub3RelNodeOff P (u / 2 ^ cb) ℓ (u % 2 ^ cb)
   match f with
   | .seed => ⟨seedPort, (∑ j ∈ Finset.range ℓ, levelSeedSliceBits P j) +
       u * P.nodeHashSeedBits ℓ, P.nodeHashSeedBits ℓ⟩
@@ -253,15 +252,10 @@ on `seedPort`. -/
   | .quots => ⟨.rootMeta, rootQuotArrOff fe0 + u₁ * (fe0.tableCap1 * fe0.quot1Bits),
       fe0.tableCap1 * fe0.quot1Bits⟩
 
-private abbrev sub3RelNodeOff (P : TreeSchedule) (ℓ u : ℕ) : ℕ :=
-  let cb := cumBranchFrom P 3 ℓ
-  (u / 2 ^ cb) * sub3TotalBits P (leafSubBitsOf P) +
-    sub3RelOff P (leafSubBitsOf P) ℓ + (u % 2 ^ cb) * sub3NodeBits P (leafSubBitsOf P) ℓ
-
 private theorem ico_disj_of_sep {a₁ l₁ a₂ l₂ : ℕ}
     (h : l₁ = 0 ∨ l₂ = 0 ∨ a₁ + l₁ ≤ a₂ ∨ a₂ + l₂ ≤ a₁) :
     Disjoint (Set.Ico a₁ (a₁ + l₁)) (Set.Ico a₂ (a₂ + l₂)) :=
-  Set.disjoint_left.mpr fun _ ⟨h1, h2⟩ ⟨h3, h4⟩ => by omega
+  Set.Ico_disjoint_Ico.mpr (by omega)
 
 private theorem stride_disj {b u₁ u₂ s : ℕ} (hne : u₁ ≠ u₂) :
     Disjoint (Set.Ico (b + u₁ * s) (b + u₁ * s + s))
@@ -316,8 +310,10 @@ private theorem sub3RelOff_end_le (P : TreeSchedule) {j k v : ℕ}
 private theorem sub3RelNodeOff_sep (P : TreeSchedule) {ℓ₁ ℓ₂ u₁ u₂ : ℕ}
     (h3₁ : 3 ≤ ℓ₁) (hd₁ : ℓ₁ ≤ P.depth) (h3₂ : 3 ≤ ℓ₂) (hd₂ : ℓ₂ ≤ P.depth)
     (hne : ℓ₁ ≠ ℓ₂ ∨ u₁ ≠ u₂) :
-    sub3RelNodeOff P ℓ₁ u₁ + sub3NodeBits P (leafSubBitsOf P) ℓ₁ ≤ sub3RelNodeOff P ℓ₂ u₂ ∨
-      sub3RelNodeOff P ℓ₂ u₂ + sub3NodeBits P (leafSubBitsOf P) ℓ₂ ≤ sub3RelNodeOff P ℓ₁ u₁ := by
+    let o (ℓ u : ℕ) :=
+      sub3RelNodeOff P (u / 2 ^ cumBranchFrom P 3 ℓ) ℓ (u % 2 ^ cumBranchFrom P 3 ℓ)
+    o ℓ₁ u₁ + sub3NodeBits P (leafSubBitsOf P) ℓ₁ ≤ o ℓ₂ u₂ ∨
+      o ℓ₂ u₂ + sub3NodeBits P (leafSubBitsOf P) ℓ₂ ≤ o ℓ₁ u₁ := by
   have hm₁ := Nat.mod_lt u₁ (Nat.two_pow_pos (cumBranchFrom P 3 ℓ₁))
   have hm₂ := Nat.mod_lt u₂ (Nat.two_pow_pos (cumBranchFrom P 3 ℓ₂))
   dsimp only [sub3RelNodeOff]
@@ -347,7 +343,7 @@ private theorem sub3_slot_spec (h : ValidRegime U V n R p_min q_min p_max q_max)
     (hp : (nodeSpanWith h sp ℓ u f).port = .sub3) :
     let P := canonicalSchedule h
     let p := nodeSpanWith h sp ℓ u f
-    let o := sub3RelNodeOff P ℓ u
+    let o := sub3RelNodeOff P (u / 2 ^ cumBranchFrom P 3 ℓ) ℓ (u % 2 ^ cumBranchFrom P 3 ℓ)
     (p.off = 0 ∧ p.len = 0) ∨
       (3 ≤ ℓ ∧
         ((f = .sub3Seed ∧ p.off = o ∧ p.len = P.nodeHashSeedBits ℓ) ∨

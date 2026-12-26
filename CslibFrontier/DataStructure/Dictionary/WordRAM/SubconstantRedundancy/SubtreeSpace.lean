@@ -24,8 +24,10 @@ component-wise equivalences between flat canonical predicates and projected `cor
 `rootForestPot_congr`, and the full equivalence `treeMemRep_iff_treeStoreRep` under `U ≤ 2 ^ w` and
 `P.depth = 2 → V ≤ 2 ^ w` (without assuming `Memory.WellFormed` on the backing memory map).
 
-Because existing flat congruence lemmas quantify over arbitrary read widths (which can observe bits
-above `w` in non-well-formed backing words), each component transfer proves its own width-`≤ w`
+Where shared flat congruence lemmas already restrict read widths (`MinimapTransRep.congr`,
+`extractPerm_congr`, `rootForestPot_eq_of_hdr_dir`), transfers reuse them directly; for the
+remaining predicates whose flat congruence lemmas quantify over arbitrary read widths (which can
+observe bits above `w` in non-well-formed backing words), each transfer proves its own width-`≤ w`
 read bounds directly from `U ≤ 2 ^ w` and `V ≤ 2 ^ w` (deriving `V ≤ 2 ^ w` from level-2
 `valBits_le_w` whenever `2 < P.depth`).
 
@@ -640,45 +642,15 @@ private theorem extractBTreeSlice_core_eq {w fr base : ℕ}
           btreeKeysBits e0))) (btreeValsBits e0) (by omega) hv_w
     · rfl
 
-private theorem rootHdr_core_eq {w fr base : ℕ}
-    (h : ValidRegime U V n R p_min q_min p_max q_max) (hU : U ≤ 2 ^ w)
-    (hfr : base + totalSpaceWords h w ≤ fr) (u : Fin ((canonicalSchedule h).numNodes 1))
-    (mem : ℕ → ℕ) :
-    let P := canonicalSchedule h
-    let fe := (canonicalTreeLayout h w base).fe
-    let t := (rootSpanWith h .seeds u.val .hdr).get
-      ((coreLayout h w base).get (ofMemStore w fr mem))
-    t.readBits 0 (ptrBitsOf P) = readRootCount fe mem u.val ∧
-    t.readBits (ptrBitsOf P) (ptrBitsOf P) = readRootInsCount fe mem u.val := by
-  intro P fe t
-  obtain ⟨-, -, hpb⟩ := basic_widths_of_hU h hU
-  have hfit := rootSpanWith_fit h (Or.inl rfl) u.isLt .hdr
-  have hlen : (rootSpanWith h .seeds u.val .hdr).len = 2 * ptrBitsOf (canonicalSchedule h) := rfl
-  have hcut : coreStreamCut h CoreRegion.rootMeta.toFin.val =
-      forestBitOffOf (canonicalSchedule h) := rfl
-  refine ⟨?_, ?_⟩ <;> dsimp only [t, P]
-  · rw [readBits_core_span h _ hfit (off := 0) (by omega) hpb hfr mem]
-    dsimp only [readRootCount, rootCountOff, rootSpanWith, fe, canonicalTreeLayout,
-      canonicalMinimapEnv, canonicalRootForestEnv, ptrBitsOf]
-    rw [hcut, Nat.add_zero, Nat.mul_left_comm u.val 2 _, ← Nat.mul_assoc 2 u.val]
-  · rw [readBits_core_span h _ hfit (off := ptrBitsOf (canonicalSchedule h)) (by omega) hpb hfr mem]
-    dsimp only [readRootInsCount, rootInsCountOff, rootSpanWith, fe, canonicalTreeLayout,
-      canonicalMinimapEnv, canonicalRootForestEnv, ptrBitsOf]
-    rw [hcut, Nat.mul_left_comm u.val 2 _, ← Nat.mul_assoc 2 u.val, Nat.add_one_mul (2 * u.val),
-      Nat.add_assoc (forestBitOffOf _)]
-
-private theorem rootArr_core_eq {w fr base a0 a1 width i : ℕ}
+private theorem rootArr_core_eq {w fr base a0 a1 m width i : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max) (hfr : base + totalSpaceWords h w ≤ fr)
     (u : Fin ((canonicalSchedule h).numNodes 1)) (f : RootSlot) (mem : ℕ → ℕ)
-    (hsp : rootSpanWith h .seeds u.val f =
-      ⟨.rootMeta, a0 + u.val * ((canonicalSchedule h).tableCap 1 * width),
-        (canonicalSchedule h).tableCap 1 * width⟩)
-    (ha : a1 = forestBitOffOf (canonicalSchedule h) + a0)
-    (hw : width ≤ w) (hi : i < (canonicalSchedule h).tableCap 1) :
+    (hsp : rootSpanWith h .seeds u.val f = ⟨.rootMeta, a0 + u.val * (m * width), m * width⟩)
+    (ha : a1 = forestBitOffOf (canonicalSchedule h) + a0) (hw : width ≤ w) (hi : i < m) :
     ((rootSpanWith h .seeds u.val f).get
         ((coreLayout h w base).get (ofMemStore w fr mem))).readBits (i * width) width =
       readBitsAt (canonicalTreeLayout h w base).fe.streamBase
-        (a1 + (u.val * (canonicalSchedule h).tableCap 1 + i) * width) width w mem := by
+        (a1 + (u.val * m + i) * width) width w mem := by
   have hfit := rootSpanWith_fit h (Or.inl rfl) u.isLt f
   dsimp only at hfit
   rw [hsp] at hfit ⊢
@@ -715,18 +687,21 @@ private theorem rootNodeRep_core_iff {w fr base tc : ℕ}
   have hq1_w : Nat.clog 2 ((canonicalSchedule h).quotUniv 1) ≤ w := by
     have hq := two_mul_quotUniv_lt_univ h le_rfl (Nat.one_le_of_lt P.two_le_depth)
     exact Nat.clog_le_of_le_pow (by omega)
-  obtain ⟨-, hs_k, hs_q, -⟩ :=
-    rootOff_shift h w (canonicalTreeLayout h w base).mm.streamBase (forestBitOffOf P)
-  obtain ⟨hcnt, hins⟩ := rootHdr_core_eq h hU hfr u mem
+  obtain ⟨-, hs_k, hs_q, -⟩ := rootOff_shift h w fe.streamBase (forestBitOffOf P)
+  obtain ⟨-, -, hpb⟩ := basic_widths_of_hU h hU
+  have hhdr {i : ℕ} (hi : i < 2) := rootArr_core_eq (a0 := 0) (m := 2) (width := ptrBitsOf P) h
+    hfr u .hdr mem (congrArg (BitSpan.mk CoreRegion.rootMeta · _) (Nat.zero_add _).symm) rfl hpb hi
+  obtain ⟨hcnt, hins⟩ := And.intro (hhdr Nat.two_pos) (hhdr Nat.one_lt_two)
+  rw [Nat.zero_mul, Nat.mul_comm u.val 2] at hcnt
+  rw [Nat.one_mul, Nat.mul_comm u.val 2] at hins
+  change _ = readRootInsCount fe mem u.val at hins
   have hkey {i : ℕ} (hi : i < P.tableCap 1) :
       ((rootSpanWith h .seeds u.val .keys).get r).readBits (i * P.idBits 1) (P.idBits 1) =
-        readRootKey fe mem u.val i :=
-    rootArr_core_eq h hfr u .keys mem rfl hs_k hfp_w hi
+        readRootKey fe mem u.val i := rootArr_core_eq h hfr u .keys mem rfl hs_k hfp_w hi
   have hquot {i : ℕ} (hi : i < P.tableCap 1) :
       ((rootSpanWith h .seeds u.val .quots).get r).readBits
         (i * Nat.clog 2 (P.quotUniv 1)) (Nat.clog 2 (P.quotUniv 1)) =
-        readRootQuot fe mem u.val i :=
-    rootArr_core_eq h hfr u .quots mem rfl hs_q hq1_w hi
+        readRootQuot fe mem u.val i := rootArr_core_eq h hfr u .quots mem rfl hs_q hq1_w hi
   have hmap (htc : tc ≤ P.tableCap 1) :
       (fun k => (List.range tc).find? fun idx =>
         ((rootSpanWith h .seeds u.val .keys).get r).readBits (idx * P.idBits 1) (P.idBits 1) == k) =
@@ -741,8 +716,7 @@ private theorem rootNodeRep_core_iff {w fr base tc : ℕ}
           (idx * Nat.clog 2 (P.quotUniv 1)) (Nat.clog 2 (P.quotUniv 1)), row idx)) =
       (rootMapPrefix fe mem u.val tc k).map fun idx =>
         (readRootQuot fe mem u.val idx, row idx) := by
-    have hm := congrFun (hmap htc) k
-    rw [hm]
+    rw [congrFun (hmap htc) k]
     cases hf : rootMapPrefix fe mem u.val tc k with
     | none => rfl
     | some idx => simp only [Option.map_some, hquot ((of_rootMapPrefix_eq_some hf).1.trans_le htc)]
@@ -755,10 +729,8 @@ private theorem rootNodeRep_core_iff {w fr base tc : ℕ}
       hmap hn.count_le ▸ hbt ▸ hins ▸ hn.slice_valid,
       fun k => (hn.query_eq k).trans (hqmap hn.count_le k.val)⟩,
     fun ⟨hc, htc, hi, hq, hki, hsl, hqe⟩ =>
-      ⟨hseed, hcnt.trans hc, htc, by simp only [hins]
-                                     exact hi,
-       fun i hlt => by simp only [hquot (hlt.trans_le htc)]
-                       exact hq i hlt,
+      ⟨hseed, hcnt.trans hc, htc, hins.le.trans hi,
+       fun i hlt => (hquot (hlt.trans_le htc)).le.trans_lt (hq i hlt),
        fun i hi' j hj' he => hki i hi' j hj'
          ((hkey (hi'.trans_le htc)).symm.trans (he.trans (hkey (hj'.trans_le htc)))),
        by simp only [hins, hbt, hmap htc]
@@ -831,42 +803,22 @@ theorem rootForestPot_congr {w fr base : ℕ}
       rootForestPot (canonicalTreeLayout h w base).fe mem := by
   let fe := (canonicalTreeLayout h w base).fe
   obtain ⟨-, -, hpb⟩ := basic_widths_of_hU h hU
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, h2n⟩ := rootOff_le fe
-  have hspan (u : Fin ((canonicalSchedule h).numNodes 1)) :
-      (rootSpanWith h .seeds u.val .hdr).get ((coreLayout h w base).get (ofMemStore w fr mem')) =
-      (rootSpanWith h .seeds u.val .hdr).get ((coreLayout h w base).get (ofMemStore w fr mem)) := by
-    dsimp only [BitSpan.get, rootSpanWith]
-    rw [hmeta]
-  have hcnt : rootCountsOf fe mem' = rootCountsOf fe mem := funext fun u => by
-    dsimp only [rootCountsOf]
-    split_ifs with hu
-    · refine (rootHdr_core_eq h hU hfr ⟨u, hu⟩ mem').1.symm.trans
-        (Eq.trans ?_ (rootHdr_core_eq h hU hfr ⟨u, hu⟩ mem).1)
-      rw [hspan ⟨u, hu⟩]
-    · rfl
-  dsimp only [rootForestPot, rootPoolPot, fe] at hcnt ⊢
-  rw [hcnt]
-  refine congrArg₂ (fun a b => 100 * a + 2500 * b)
-    (Finset.sum_congr rfl fun u hu => congrArg (rootSlabPot _ _) ?_)
-    (Finset.sum_congr rfl fun u hu => ?_)
-  · have hu' : u < fe.numRoots := Finset.mem_range.mp hu
-    have hsl := StrideOmega.mul_add_le_of_lt (s := fe.ptrBits)
-      (show dirSlabCntIdx u < rootPoolDirFieldsOf fe by
-        dsimp only [dirSlabCntIdx, dirSlabCntOff]
-        omega)
-    have hhi : coreStreamCut h CoreRegion.rootPoolDir.toFin.val +
-        dirSlabCntIdx u * fe.ptrBits + fe.ptrBits ≤
-        coreStreamCut h (CoreRegion.rootPoolDir.toFin.val + 1) :=
-      (Nat.add_assoc _ _ _).le.trans (Nat.add_le_add_left hsl _)
-    have hr1 := readBits_core_stream h (r := .rootPoolDir) hpb hhi hfr mem'
-    have hr0 := readBits_core_stream h (r := .rootPoolDir) hpb hhi hfr mem
-    refine hr1.symm.trans (Eq.trans ?_ hr0)
+  obtain ⟨-, h12, h23, h34, -⟩ := rootOff_le fe
+  have hrd {rg : CoreRegion}
+      (htb : ((coreLayout h w base).get (ofMemStore w fr mem') rg).toBits =
+        ((coreLayout h w base).get (ofMemStore w fr mem) rg).toBits)
+      (off : ℕ) (hlo : coreStreamCut h rg.toFin.val ≤ off)
+      (hhi : off + fe.ptrBits ≤ coreStreamCut h (rg.toFin.val + 1)) :
+      readBitsAt fe.streamBase off fe.ptrBits fe.w mem' =
+        readBitsAt fe.streamBase off fe.ptrBits fe.w mem := by
+    have hr := readBits_core_stream h (r := rg) (off := off - coreStreamCut h rg.toFin.val)
+      (k := fe.ptrBits) hpb (by omega) hfr
+    rw [← Nat.add_sub_of_le hlo]
+    refine (hr mem').symm.trans (Eq.trans ?_ (hr mem))
     dsimp only [AddressSpace.readBits]
-    rw [hdir]
-  · have hu' : u < (canonicalSchedule h).numNodes 1 := Finset.mem_range.mp hu
-    refine (rootHdr_core_eq h hU hfr ⟨u, hu'⟩ mem').2.symm.trans
-      (Eq.trans ?_ (rootHdr_core_eq h hU hfr ⟨u, hu'⟩ mem).2)
-    rw [hspan ⟨u, hu'⟩]
+    rw [htb]
+  exact rootForestPot_eq_of_hdr_dir (fun off ha hb => hrd hmeta off ha
+    (hb.trans (h12.trans (h23.trans h34)))) (hrd hdir)
 
 /-! ## Section 4: Static Tables, `Sub3SubtreeMatches` Adapters, and `treeMemRep_iff_treeStoreRep` -/
 
@@ -922,43 +874,26 @@ private theorem minimapTransRep_congr_w {P : TreeSchedule} {w sb₁ sb₂ : ℕ}
       scheme m₁) :
     MinimapTransRep (canonicalMinimapEnv P w sb₂) (canonicalMinimapReplaceLayout P)
       scheme m₂ := by
-  let l := canonicalMinimapReplaceLayout P
-  have h2sl : 2 ≤ l.slotBits := htr.toValid.two_le_slotBits (P.nLow_pos le_rfl)
-  have h3sl : 3 * l.slotBits ≤ w := htr.three_slotBits_le_w
-  refine ⟨⟨htr.two_nLeaf_lt_slotBits, htr.subBits_le_w, h3sl, rfl, rfl, rfl⟩,
-    htr.subBits_pos, fun subIdx rOld xNew hxNew => ?_⟩
-  let row := (subIdx.val * leafN P + rOld.val) * leafU P + xNew.val
-  have hrow : row < (leafU P).choose (leafN P) * leafN P * leafU P :=
-    mul_add_lt_mul_bound (mul_add_lt_mul_bound subIdx.isLt rOld.isLt) xNew.isLt
-  have hts := heq (l.transSubOff + row * l.subBits) l.subBits htr.subBits_le_w
-    (Nat.le_add_right _ _) (by
-      have hs := StrideOmega.mul_add_le_of_lt (s := l.subBits) hrow
-      dsimp only [chooseTabOffOf, mmTablesEndOff, mmRelocOff, mmTransMetaOff, l,
-        canonicalMinimapReplaceLayout, canonicalMinimapEnv] at hs ⊢
-      omega)
-  have htm := heq (l.transMetaOff + row * (3 * l.slotBits)) (3 * l.slotBits) h3sl
-    ((Nat.le_add_right _ _).trans (Nat.le_add_right _ _)) (by
-      have hs := StrideOmega.mul_add_le_of_lt (s := 3 * l.slotBits) hrow
-      dsimp only [chooseTabOffOf, mmTablesEndOff, mmRelocOff, mmTransMetaOff, l,
-        canonicalMinimapReplaceLayout, canonicalMinimapEnv] at hs ⊢
-      omega)
-  have hcd (t : ℕ) (ht : t < 2 * leafN P) :=
-    heq (l.relocOff + (row * (2 * leafN P) + t) * (2 + 2 * l.slotBits))
-      (2 + 2 * l.slotBits) (by omega)
-      ((Nat.le_add_right _ _).trans ((Nat.le_add_right _ _).trans (Nat.le_add_right _ _))) (by
-        have hs := StrideOmega.mul_add_le_of_lt (s := 2 + 2 * l.slotBits)
-          (mul_add_lt_mul_bound hrow ht)
-        dsimp only [chooseTabOffOf, mmTablesEndOff, mmRelocOff, mmTransMetaOff, l,
-          canonicalMinimapReplaceLayout, canonicalMinimapEnv] at hs ⊢
-        omega)
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := htr.trans_eq subIdx rOld xNew hxNew
-  dsimp only [l, row, canonicalMinimapEnv] at h1 h2 h3 h4 h5 h6 h7 hts htm hcd ⊢
-  rw [hts, htm]
-  refine ⟨h1, h2, h3, h4, h5, fun t ht => (hcd t (ht.trans_le h4)).symm ▸ h6 t ht,
-    fun s₀ r₀ a ha => ?_⟩
-  rw [evalRelocOps_congr_code _ 0 (s₀, r₀) fun t ht => by
-    simpa only [Nat.zero_add] using hcd t (ht.trans_le h4)]
-  exact h7 s₀ r₀ a ha
+  have hsh (sb : ℕ) (m : ℕ → ℕ) :
+      MinimapTransRep (canonicalMinimapEnv P w 0) (canonicalMinimapReplaceLayout P) scheme
+        (fun a => m (sb + a)) ↔
+      MinimapTransRep (canonicalMinimapEnv P w sb) (canonicalMinimapReplaceLayout P) scheme m := by
+    have hrs (off k : ℕ) := readBitsAt_shift_base sb off k w m
+    constructor <;> rintro ⟨⟨h1, h2, h3, -, -, -⟩, hp, hte⟩ <;>
+      refine ⟨⟨h1, h2, h3, rfl, rfl, rfl⟩, hp, ?_⟩ <;>
+      dsimp only [canonicalMinimapEnv] at hte ⊢ <;> simp only [hrs] at hte ⊢ <;> exact hte
+  exact (hsh sb₂ m₂).mp (((hsh sb₁ m₁).mpr htr).congr fun off k hk ha hb =>
+    (readBitsAt_shift_base sb₂ off k w m₂).trans
+      ((heq off k hk ha hb).trans (readBitsAt_shift_base sb₁ off k w m₁).symm))
+
+private theorem extractPerm_shift_base (sb bo eb w m : ℕ) (mem : ℕ → ℕ) :
+    extractPerm 0 bo eb w m (fun a => mem (sb + a)) = extractPerm sb bo eb w m mem := by
+  by_cases hex : ∃ σ, IsPermSlice sb bo eb w m σ mem
+  · obtain ⟨σ, hσ⟩ := hex
+    rw [extractPerm_of_isPermSlice hσ]
+    exact extractPerm_of_isPermSlice fun k => (readBitsAt_shift_base sb _ _ w mem).trans (hσ k)
+  · rw [extractPerm, extractPerm, dite_eq_right hex, dite_eq_right]
+    exact fun ⟨σ, hσ⟩ => hex ⟨σ, fun k => (readBitsAt_shift_base sb _ _ w mem).symm.trans (hσ k)⟩
 
 private theorem tabs_prefix_congr_w {w sb₁ sb₂ : ℕ}
     (h : ValidRegime U V n R p_min q_min p_max q_max) (hU : U ≤ 2 ^ w)
@@ -1002,17 +937,16 @@ private theorem tabs_prefix_congr_w {w sb₁ sb₂ : ℕ}
     minimapTransRep_congr_w (fun _ _ hk ha hb => heq _ _ hk ((c0.trans c1).trans ha) (hb.trans c3))
       a3,
     ⟨fun m hm j hj => Eq.trans ?_ (a4.choose_eq m hm j hj)⟩⟩
-  · dsimp only [extractScheme, extractPerm, IsPermSlice]
-    refine congrArg (fun Q : Equiv.Perm (Fin (leafU P + leafN P)) → Prop =>
-        open Classical in if hq : ∃ σ, Q σ then Classical.choose hq else 1)
-      (funext fun _ => propext (forall_congr' fun k => ?_))
+  · dsimp only [extractScheme]
+    rw [← extractPerm_shift_base sb₂, ← extractPerm_shift_base sb₁]
+    refine extractPerm_congr fun k => ?_
     have hk := StrideOmega.mul_add_le_of_lt (s := schemeElemBitsOf P) k.isLt
     have ha := StrideOmega.mul_add_le_of_lt
       (s := (leafU P + leafN P) * schemeElemBitsOf P) a.isLt
-    rw [heq (schemeBitOffOf P + a.val * ((leafU P + leafN P) * schemeElemBitsOf P) +
-        k.val * schemeElemBitsOf P) (schemeElemBitsOf P) hse_w (by omega) (by
+    rw [readBitsAt_shift_base sb₂ _ _ w m₂, readBitsAt_shift_base sb₁ _ _ w m₁]
+    exact heq _ (schemeElemBitsOf P) hse_w (by omega) (by
       dsimp only [mmTabBitOffOf] at c1
-      omega)]
+      omega)
   · have hs := StrideOmega.mul_add_le_of_lt (s := leafHdrBits P)
       (show i < leafN P + 1 from Nat.lt_succ_of_le hi)
     exact heq _ (leafHdrBits P) hmv.hdrBits_le_w (by
@@ -1147,7 +1081,7 @@ private theorem sub3_node_core_eq {w fr base j : ℕ}
     dsimp only [r, sb, nOff, cb, P] at hns_w ⊢
     rw [readBitsAt_packWords _ hns_w, readBits_core_span h _ (hfit .sub3Seed) (off := 0)
       (by simp only [nodeSpanWith, ite_eq_left h3j, Nat.zero_add, le_refl]) hns_w hfr mem]
-    simp only [nodeSpanWith, ite_eq_left h3j, sub3NodeOff, Nat.add_zero, Nat.add_assoc]
+    simp only [nodeSpanWith, ite_eq_left h3j, sub3NodeOff, Nat.add_zero]
     rfl
   · have hnb : sub3NodeBits P (leafSubBitsOf P) j = P.nodeHashSeedBits j + nodeInnerMetaBits P j :=
       congrArg (P.nodeHashSeedBits j + ·) (ite_eq_left hlt)
@@ -1217,7 +1151,7 @@ private theorem sub3Matches_core_iff {w fr base : ℕ}
     · obtain ⟨-, -, hbody⟩ := hsub ⟨_, hdiv h3j u⟩
       obtain ⟨hs, hm⟩ := hbody _ mem rfl j h3j hlt.le _ (Nat.mod_lt u.val (Nat.two_pow_pos _))
       obtain ⟨hsd, hmt, -⟩ := sub3_node_core_eq h hfr hlen h3j hlt.le u mem
-      dsimp only at hs hm
+      rw [sub3NodeOff_eq] at hsd hmt
       rw [dite_eq_left hlt, hueq h3j u] at hm
       rw [hueq h3j u] at hs
       exact ⟨(st.seeds_inner (Nat.le_of_succ_le h3j) hlt hlt.le u).symm.trans (hs.trans hsd.symm),
@@ -1225,7 +1159,7 @@ private theorem sub3Matches_core_iff {w fr base : ℕ}
     · obtain ⟨-, -, hbody⟩ := hsub ⟨_, hdiv (j := P.depth) h3 u⟩
       obtain ⟨hs, hm⟩ := hbody _ mem rfl P.depth h3 le_rfl _ (Nat.mod_lt u.val (Nat.two_pow_pos _))
       obtain ⟨hsd, -, hlf⟩ := sub3_node_core_eq h hfr hlen h3 le_rfl u mem
-      dsimp only at hs hm
+      rw [sub3NodeOff_eq] at hsd hlf
       rw [dite_eq_right (Nat.lt_irrefl P.depth)] at hm
       rw [hueq (j := P.depth) h3 u] at hs
       have hse := congrArg (fun v : Fin (P.numNodes P.depth) => (Cslib.BitString.subsetEquiv
@@ -1238,7 +1172,7 @@ private theorem sub3Matches_core_iff {w fr base : ℕ}
     obtain ⟨hq, hrem⟩ := shiftLeft_add_div_mod (q := u₃.val) hv_rel
     obtain ⟨hsd, hmt, hls⟩ := sub3_node_core_eq h hfr hlen h3j hjd u_j mem
     dsimp only [u_j, P] at hsd hmt hls hq hrem
-    rw [hq, hrem] at hsd hmt hls
+    rw [hq, hrem, sub3NodeOff_eq] at hsd hmt hls
     by_cases hlt : j < P.depth
     · obtain ⟨hsi, hmi⟩ := hin j h3j hlt u_j
       rw [dite_eq_left hlt]
