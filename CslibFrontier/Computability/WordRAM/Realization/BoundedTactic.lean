@@ -19,6 +19,11 @@ Absorbed `iterate₀` and `while₀` rules for `Cslib.WordRAM.Realization.Realiz
 with an `elab_rules` extension instantiating `Cslib.Tactic.Realize.elabRealize` directly on
 `RealizesBounded` combinators without post-hoc proof translation.
 
+## Main definitions
+
+* `Cslib.WordRAM.boundedCombinators`: `Cslib.Tactic.Realize.Combinators` bundle for
+  frontier-bounded `RealizesBounded` goals.
+
 ## Main results
 
 * `Cslib.WordRAM.Realization.RealizesBounded.iterate₀`,
@@ -78,7 +83,7 @@ namespace Cslib.WordRAM
 
 open Lean Meta Elab Tactic Cslib.WordRAM.Realization in
 /-- Combinator bundle for frontier-bounded `RealizesBounded` goals. -/
-private def boundedCombinators : Cslib.Tactic.Realize.Combinators where
+def boundedCombinators : Cslib.Tactic.Realize.Combinators where
   label := "RealizesBounded"
   cert := ``RealizesBounded
   consequenceWork := ``RealizesBounded.consequence_work

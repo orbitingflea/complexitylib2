@@ -17,20 +17,23 @@ public import CslibFrontier.Computability.WordRAM.Realization.Simulates
 # Core data structures, options, encoding utilities, and proof builders for `realize`
 
 Provides the shared meta-level foundation used across all `CslibFrontier.Tactic.Realize.*`
-submodules and `RealizeRand`: the `Combinators` judgment descriptor, `realize.*` options, live-word
-environment (`Env`/`Out`/`Ctx`), projection and finite-vector normalization (`reduceProjections`,
-`etaContractStructures`), word-encoding atom extraction (`encodingWidth`, `encodingAtoms`,
-`findAtom`), and certificate assembly/transport helpers (`bindRun`, `bindPureOut`, `adaptLoopSafe`,
-`adaptLoopWork`, `bindContinuation`).
+submodules, `RealizeRand`, and `RealizeStore`: the `Combinators` judgment descriptor, `realize.*`
+options, live-word environment (`Env`/`Out`/`Ctx`), projection and finite-vector normalization
+(`reduceProjections`, `etaContractStructures`), word-encoding atom extraction (`encodingWidth`,
+`encodingAtoms`, `findAtom`), and certificate assembly/transport helpers (`bindZeroRun`, `bindRun`,
+`bindPureOut`, `adaptLoopSafe`, `adaptLoopWork`, `bindContinuation`).
 
 ## Main definitions
 
 * `Cslib.Tactic.Realize.Combinators` / `unboundedCombinators`: judgment-parametric combinator set.
+* `Cslib.Tactic.Realize.realizeOption`: read a `realize.*` option with an optional unset default.
 * `Cslib.Tactic.Realize.Env` / `Out` / `Ctx` / `mkInitialEnvCtx`: realization state records.
 * `Cslib.Tactic.Realize.encodingWidth` / `encodingAtoms` / `findAtom`: live-word tracking.
 * `Cslib.Tactic.Realize.reduceProjections` / `etaContractStructures`: projection normalizers.
-* `Cslib.Tactic.Realize.bindRun` / `bindPureProof` / `bindPureOut` / `bindContinuation`: monadic
-  certificate composition helpers.
+* `Cslib.Tactic.Realize.detPure` / `bindPure` / `contractStaged`: deterministic client `pure`
+  staging and `pure_bind` contraction helpers.
+* `Cslib.Tactic.Realize.bindZeroRun` / `bindRun` / `bindPureProof` / `bindPureOut` /
+  `bindContinuation`: monadic certificate composition helpers.
 -/
 
 public meta section
@@ -67,10 +70,11 @@ register_option realize.tidy : Bool := {
   descr := "realize: turn on every refinement of loops and goals (the `realize.*` options)"
 }
 
-/-- Whether the refinement `o` is on, by itself or through `realize.tidy`. -/
-def realizeOption (o : Lean.Option Bool) : CoreM Bool := do
+/-- Whether the refinement `o` is on, by itself or through `realize.tidy`. When `o` is not
+explicitly set, `defVal` is used in place of `o.defValue`. -/
+def realizeOption (o : Lean.Option Bool) (defVal : Bool := o.defValue) : CoreM Bool := do
   let opts ← getOptions
-  return o.get opts || realize.tidy.get opts
+  return (if opts.contains o.name then o.get opts else defVal) || realize.tidy.get opts
 
 /-- Compute a loop environment that is not made of live words once, before the loop. -/
 register_option realize.stageLoopEnv : Bool := {
@@ -463,14 +467,15 @@ def bindArgs? (e : Expr) : Option (Expr × Expr × Expr) :=
     some (e.getArg! 0, e.getArg! 2, e.getArg! 3)
   else none
 
-/-- `fun _ _ => 0`. -/
-def zeroWork (δ : Expr) : MetaM Expr :=
-  withLocalDeclD `d δ fun d => withLocalDeclD `s (mkConst ``Memory.State) fun s =>
+/-- `fun _ _ => 0` over state type `stateTy` (default `Memory.State`). -/
+def zeroWork (δ : Expr) (stateTy : Expr := mkConst ``Memory.State) : MetaM Expr :=
+  withLocalDeclD `d δ fun d => withLocalDeclD `s stateTy fun s =>
     mkLambdaFVars #[d, s] (mkNatLit 0)
 
-/-- Whether a grading is definitionally zero, without assigning its metavariables. -/
-def isZeroWork (δ work : Expr) : MetaM Bool := do
-  withNewMCtxDepth <| withReducible <| isDefEq work (← zeroWork δ)
+/-- Whether a grading is definitionally zero over `stateTy` (default `Memory.State`), without
+assigning its metavariables. -/
+def isZeroWork (δ work : Expr) (stateTy : Expr := mkConst ``Memory.State) : MetaM Bool := do
+  withNewMCtxDepth <| withReducible <| isDefEq work (← zeroWork δ stateTy)
 
 /-- The local-work grading of a completed certificate. -/
 def certificateWork (comb : Combinators) (proof : Expr) : MetaM Expr := do
@@ -558,11 +563,15 @@ def encodingOf (α : Expr) : MetaM Expr := do
   let e ← mkAppOptM ``WordEncoding.encode #[α, inst]
   return (← unfoldProjInst? e).getD e
 
-/-- `Bind.bind (pure a) cont` in `Memory.Prog`, for an answer of any type. -/
-def bindPure (a cont : Expr) : MetaM Expr := do
-  let prog := mkConst ``Memory.Prog
-  let pa ← mkAppOptM ``Pure.pure #[prog, none, ← inferType a, a]
-  mkAppOptM ``Bind.bind #[prog, none, none, none, pa, cont]
+/-- `pure a` in deterministic client monad `prog` (default `Memory.Prog`), for an answer of any
+type. -/
+def detPure (a : Expr) (prog : Expr := mkConst ``Memory.Prog) : MetaM Expr := do
+  mkAppOptM ``Pure.pure #[prog, none, ← inferType a, a]
+
+/-- `Bind.bind (pure a) cont` in deterministic client monad `prog` (default `Memory.Prog`), for an
+answer of any type. -/
+def bindPure (a cont : Expr) (prog : Expr := mkConst ``Memory.Prog) : MetaM Expr := do
+  mkAppOptM ``Bind.bind #[prog, none, none, none, ← detPure a prog, cont]
 
 /-- A proof of `lhs = rhs`, for `lhs` of the form `pure a >>= f` and `rhs` its reduct `f a`, by
 `pure_bind`. Unlike `rfl`, it does not let the kernel compare a staged call `pure a >>= f` with
@@ -587,11 +596,12 @@ def pureBindEq (lhs rhs : Expr) : MetaM Expr := do
   mkExpectedTypeHint (← instantiateMVars (mkAppN c xs)) (← mkEq lhs rhs)
 
 /-- Restate a certificate for the staged client `fun d => pure v >>= f d` for the client
-`fun d => f d v`, by `pure_bind` (`congr` is the judgment's congruence rule). A certificate whose
-client is not of this form is returned unchanged. -/
-def contractStaged (congr : Name) (proof : Expr) : MetaM Expr := do
+`fun d => f d v`, by `pure_bind` (`congr` is the judgment's congruence rule, and `progIdx` is the
+program argument slot in the certificate, default `5`). A certificate whose client is not of this
+form is returned unchanged. -/
+def contractStaged (congr : Name) (proof : Expr) (progIdx : Nat := 5) : MetaM Expr := do
   let ty ← instantiateMVars (← inferType proof)
-  let p := ty.getArg! 5
+  let p := ty.getArg! progIdx
   let .forallE _ δ _ _ ← whnf (← inferType p) | return proof
   withLocalDeclD `d δ fun d => do
     let lhs ← Core.betaReduce (p.beta #[d])
@@ -674,6 +684,13 @@ def certify (ctx : Ctx) (env : Env) (proof prog output safe work : Expr) : MetaM
   mkExpectedTypeHint proof
     (← mkAppM ctx.comb.cert #[ctx.basis, prog, env.input, output, safe, work])
 
+/-- Apply a zero-work `bind₀_of_run` rule at closed-form `reply` and `next` functions using
+pointwise `rfl` agreement proofs. -/
+def bindZeroRun (rule : Name) (hP hQ reply next : Expr) : MetaM Expr := do
+  let refl (f : Expr) : MetaM Expr :=
+    lambdaBoundedTelescope f 2 fun xs b => do mkLambdaFVars xs (← mkEqRefl b)
+  mkAppM rule #[hP, hQ, reply, next, ← refl reply, ← refl next]
+
 /-- Compose at a closed-form reply and next memory, retaining component work while absorbing
 the bind's fixed control. The zero-work case keeps `bind₀_of_run`. -/
 def bindRun (comb : Combinators) (hP hQ reply next : Expr) : TermElabM Expr := do
@@ -698,9 +715,7 @@ def bindRun (comb : Combinators) (hP hQ reply next : Expr) : TermElabM Expr := d
     let ty ← inferType proof
     let proof ← mkExpectedTypeHint proof (mkAppN ty.getAppFn (ty.getAppArgs.set! 9 charged))
     return ← absorbControl comb proof work 1
-  let refl (f : Expr) : MetaM Expr :=
-    lambdaBoundedTelescope f 2 fun xs b => do mkLambdaFVars xs (← mkEqRefl b)
-  mkAppM comb.bind0OfRun #[hP, hQ, reply, next, ← refl reply, ← refl next]
+  bindZeroRun comb.bind0OfRun hP hQ reply next
 
 /-- Compose a staged pure value `val` (leaving memory unchanged) with continuation `hCont`. -/
 def bindPureProof (comb : Combinators) (d val hVal hCont : Expr) : TermElabM Expr := do

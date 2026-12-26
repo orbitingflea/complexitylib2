@@ -23,6 +23,11 @@ guarded loops (`realizeWhile`).
 
 ## Main definitions
 
+* `Cslib.Tactic.Realize.unfoldToClientForm`: bounded unfold-and-try-call dispatch loop.
+* `Cslib.Tactic.Realize.stageQueryOperands`: live-word lookup or first-operand staging for
+  `PFunctor.FreeM.lift` queries.
+* `Cslib.Tactic.Realize.stageBranchCond` / `finishNativeBranch`: native comparison operand staging
+  and `ite_cond_congr` program/domain transport for `ite` branches.
 * `Cslib.Tactic.Realize.realizeProg`: top-level recursive realization engine.
 -/
 
@@ -228,6 +233,103 @@ private def stepLiftMBind (ctx : Ctx) (P α β x k srcR : Expr)
     return .cont (← mkAppOptM ``PFunctor.FreeM.bind #[P, β, α, xNext.headBeta, k])
   return .done (← splitLiftMBind β x k)
 
+/-- Unfold `body` for up to `fuel` steps (default `64`), probing `tryCall` on non-primitive heads
+before and after `whnfR`, and stopping at the first head satisfying `isForm` (or when unfolding
+stalls) to dispatch to `handleBody`. -/
+def unfoldToClientForm {α : Type} (body : Expr) (isForm : Expr → Bool)
+    (tryCall : Expr → TermElabM (Option α)) (handleBody : Expr → TermElabM α)
+    (fuel : Nat := 64) : TermElabM α := do
+  let mut body := body.headBeta
+  for _ in [0:fuel] do
+    if !isPrimitiveClientForm body then
+      if let some out ← tryCall body then
+        return out
+    let bodyR ← whnfR body
+    if bodyR != body && !isPrimitiveClientForm bodyR then
+      if let some out ← tryCall bodyR then
+        return out
+    if isForm bodyR then
+      return ← handleBody bodyR
+    if let some next ← unfoldDefinition? bodyR then
+      body := next.headBeta
+    else
+      return ← handleBody bodyR
+  handleBody (← whnfR body)
+
+/-- Locate the live-word `Fin env.k` indices for the argument slots `wordIdxs` of a primitive query
+`body = PFunctor.FreeM.lift op`, or return a staged `pure x >>= fun r => lift op'` client in `prog`
+(default `Memory.Prog`) for the first non-live operand. -/
+def stageQueryOperands (env : Env) (atoms : Array Expr) (body op : Expr)
+    (wordIdxs : Array Nat) (prog : Expr := mkConst ``Memory.Prog) :
+    MetaM (Expr ⊕ Array Expr) := do
+  let oa := op.getAppArgs
+  let mut idx := #[]
+  for j in wordIdxs do
+    match ← findAtom atoms oa[j]! with
+    | some i => idx := idx.push (← finLit env.k i)
+    | none =>
+      let rebuilt ← withLocalDeclD `r (mkConst ``Nat) fun r => do
+        mkLambdaFVars #[r] (mkApp2 (mkConst ``PFunctor.FreeM.lift
+          body.getAppFn.constLevels!) (body.getArg! 0) (mkAppN op.getAppFn (oa.set! j r)))
+      return .inl (← bindPure oa[j]! rebuilt prog)
+  return .inr idx
+
+/-- Locate both live-word indices for the native comparison operands `(a, b)` of an `ite`
+application `body`, or stage the first non-live operand in `prog` (default `Memory.Prog`) and
+return the staged client together with the pointwise `ite_cond_congr` proof back to `body`. -/
+def stageBranchCond (d body a b : Expr) (atoms : Array Expr)
+    (prog : Expr := mkConst ``Memory.Prog) : MetaM ((Expr × Expr) ⊕ (Nat × Nat)) := do
+  let ia? ← findAtom atoms a
+  let ib? ← findAtom atoms b
+  let (some ia, some ib) := (ia?, ib?) | do
+    let c := body.getArg! 1
+    let inst := body.getArg! 2
+    let t := body.getArg! 3
+    let e := body.getArg! 4
+    let x := if ia?.isNone then a else b
+    let rebuilt ← withLocalDeclD `r (mkConst ``Nat) fun r => do
+      let c' ← if ia?.isNone then rebuildCond c r b else rebuildCond c a r
+      mkLambdaFVars #[r] (← mkAppM ``ite #[c', t, e])
+    let staged ← bindPure x rebuilt prog
+    let canonical := (rebuilt.beta #[x]).headBeta
+    let hc ← mkExpectedTypeHint (← mkEqRefl c) (← mkEq (canonical.getArg! 1) c)
+    let eq ← mkLambdaFVars #[d] (← mkAppOptM ``ite_cond_congr
+      #[body.getArg! 0, canonical.getArg! 1, c, canonical.getArg! 2, inst, t, e, hc])
+    return .inl (staged, eq)
+  return .inr (ia, ib)
+
+/-- Build the native `Cond` and `test` guard for live-word indices `(ia, ib)` of an `ite`
+application `body`, combine the branch certificates via `mkProof` (receiving `cond`, `nativeCond`,
+`nativeInst`, and the `ite_cond_congr` builder), and transport both the program (via `congr`) and
+the domain at slot `safeIdx` (default `8`, over `stateTy`, default `Memory.State`) back to the
+client's guard and decidability instance. -/
+def finishNativeBranch (env : Env) (d body : Expr) (kind : Name) (ia ib : Nat)
+    (congr : Name) (safePos safeNeg : Expr)
+    (mkProof : Expr → Expr → Expr → (Expr → Expr → Expr → MetaM Expr) → TermElabM Expr)
+    (safeIdx : Nat := 8) (stateTy : Expr := mkConst ``Memory.State) :
+    TermElabM (Expr × Expr) := do
+  let c := body.getArg! 1
+  let inst := body.getArg! 2
+  let t := body.getArg! 3
+  let e := body.getArg! 4
+  let cond ← mkAppM kind #[← finLit env.k ia, ← finLit env.k ib]
+  let nativeCond ← mkAppM ``test #[cond, ← mkAppM ``DFunLike.coe #[env.input, d]]
+  let nativeInst ← synthInstance (← mkAppM ``Decidable #[nativeCond])
+  let hc ← mkExpectedTypeHint (← mkEqRefl c) (← mkEq nativeCond c)
+  let condCongr (α pos neg : Expr) : MetaM Expr :=
+    mkAppOptM ``ite_cond_congr #[α, nativeCond, c, nativeInst, inst, pos, neg, hc]
+  let proof ← mkProof cond nativeCond nativeInst condCongr
+  let eq ← mkLambdaFVars #[d] (← condCongr (body.getArg! 0) t e)
+  let proof ← mkAppM congr #[proof, eq]
+  let nat := mkConst ``Nat
+  let safe ← withLocalDeclD `w nat fun w => withLocalDeclD `s stateTy fun s => do
+    mkLambdaFVars #[w, d, s] (mkApp5 (mkConst ``ite [Level.one]) (mkSort Level.zero) c inst
+      (safePos.beta #[w, d, s]) (safeNeg.beta #[w, d, s]))
+  let safeEq ← withLocalDeclD `w nat fun w => withLocalDeclD `s stateTy fun s => do
+    mkFunextN #[w, d, s]
+      (← condCongr (mkSort Level.zero) (safePos.beta #[w, d, s]) (safeNeg.beta #[w, d, s]))
+  return (← transportField proof safeEq safeIdx, safe)
+
 mutual
 
 /-- Stage a computed pure value `a` with explicit output encoding `output`. -/
@@ -241,24 +343,9 @@ partial def realizeProg (ctx : Ctx) (env : Env) (prog : Expr) (output? : Option 
     TermElabM Out :=
   withLocalDeclD `d env.ty fun d => do
     let atoms := env.atoms.map (·.beta #[d])
-    let stepLoop : TermElabM Out := do
-      let mut body := (prog.beta #[d]).headBeta
-      for _ in [0:64] do
-        if !isPrimitiveClientForm body then
-          if let some out ← tryRealizeCall ctx env d atoms body output? (stageValue ctx) then
-            return out
-        let bodyR ← whnfR body
-        if bodyR != body && !isPrimitiveClientForm bodyR then
-          if let some out ← tryRealizeCall ctx env d atoms bodyR output? (stageValue ctx) then
-            return out
-        if isClientForm bodyR then
-          return ← realizeBody ctx env d atoms bodyR output?
-        if let some next ← unfoldDefinition? bodyR then
-          body := next.headBeta
-        else
-          return ← realizeBody ctx env d atoms bodyR output?
-      realizeBody ctx env d atoms (← whnfR body) output?
-    let out ← stepLoop
+    let out ← unfoldToClientForm (prog.beta #[d]) isClientForm
+      (fun b => tryRealizeCall ctx env d atoms b output? (stageValue ctx))
+      (fun b => realizeBody ctx env d atoms b output?)
     return { out with proof := ← certify ctx env out.proof prog out.output out.safe out.work }
 
 /-- Lower a mapped source `f <$> x` inside `PFunctor.FreeM.liftM interp src`, pushing the map
@@ -367,36 +454,30 @@ first. -/
 private partial def realizeQuery (ctx : Ctx) (env : Env) (d : Expr) (atoms : Array Expr)
     (body : Expr) (output? : Option Expr) : TermElabM Out := do
   let op ← whnfR body.appArg!
-  let operands := op.getAppArgs
-  for h : j in [0:operands.size] do
-    if (← findAtom atoms operands[j]).isNone then
-      let rebuilt ← withLocalDeclD `r (mkConst ``Nat) fun r => do
-        mkLambdaFVars #[r] (mkApp2 (mkConst ``PFunctor.FreeM.lift
-          body.getAppFn.constLevels!) (body.getArg! 0) (mkAppN op.getAppFn (operands.set j r)))
-      return ← realizeBody ctx env d atoms (← bindPure operands[j] rebuilt) output?
-  let idx ← operands.mapM fun a => do
-    let some i ← findAtom atoms a | throwError "realize: internal error"
-    finLit env.k i
-  let input := env.input
-  let kE := mkNatLit env.k
-  let proof ← match op.getAppFn.constName? with
-    | some ``Memory.Op.read =>
-      mkAppOptM ctx.comb.read #[ctx.basis, env.ty, kE, input, idx[0]!]
-    | some ``Memory.Op.write =>
-      mkAppOptM ctx.comb.write #[ctx.basis, env.ty, kE, input, idx[0]!, idx[1]!]
-    | some ``Memory.Op.alloc | some ``Memory.Op.allocDirty =>
-      let rule := if op.getAppFn.isConstOf ``Memory.Op.alloc then ctx.comb.alloc
-        else ctx.comb.allocDirty
-      if ctx.exact then
-        mkAppOptM rule #[env.ty, kE, input, idx[0]!]
-      else if let some φ := ctx.exactSim? then
-        mkAppM ctx.comb.mapSimulates #[← mkAppOptM rule #[env.ty, kE, input, idx[0]!], φ]
-      else
-        throwError "realize: allocation is certified in the exact basis;\n\
-          supply a `Basis.exact.Simulates` witness or transfer with `{ctx.comb.label}.mapSimulates`"
-    | _ => throwError "realize: unsupported memory operation{indentExpr op}"
-  let output ← checkOutput ctx.comb proof output?
-  return { proof, output, safe := ← trueSafe env.ty, work := ← zeroWork env.ty }
+  match ← stageQueryOperands env atoms body op (Array.range op.getAppArgs.size) with
+  | .inl staged => realizeBody ctx env d atoms staged output?
+  | .inr idx =>
+    let input := env.input
+    let kE := mkNatLit env.k
+    let proof ← match op.getAppFn.constName? with
+      | some ``Memory.Op.read =>
+        mkAppOptM ctx.comb.read #[ctx.basis, env.ty, kE, input, idx[0]!]
+      | some ``Memory.Op.write =>
+        mkAppOptM ctx.comb.write #[ctx.basis, env.ty, kE, input, idx[0]!, idx[1]!]
+      | some ``Memory.Op.alloc | some ``Memory.Op.allocDirty =>
+        let rule := if op.getAppFn.isConstOf ``Memory.Op.alloc then ctx.comb.alloc
+          else ctx.comb.allocDirty
+        if ctx.exact then
+          mkAppOptM rule #[env.ty, kE, input, idx[0]!]
+        else if let some φ := ctx.exactSim? then
+          mkAppM ctx.comb.mapSimulates #[← mkAppOptM rule #[env.ty, kE, input, idx[0]!], φ]
+        else
+          throwError "realize: allocation is certified in the exact basis;\n\
+            supply a `Basis.exact.Simulates` witness or transfer with \
+            `{ctx.comb.label}.mapSimulates`"
+      | _ => throwError "realize: unsupported memory operation{indentExpr op}"
+    let output ← checkOutput ctx.comb proof output?
+    return { proof, output, safe := ← trueSafe env.ty, work := ← zeroWork env.ty }
 
 /-- Certify a conditional `ite c t e`, lowering compound guards and staging non-live operands. -/
 private partial def realizeBranch (ctx : Ctx) (env : Env) (d : Expr) (atoms : Array Expr)
@@ -406,57 +487,32 @@ private partial def realizeBranch (ctx : Ctx) (env : Env) (d : Expr) (atoms : Ar
       let out ← realizeBody ctx env d atoms normalized.expr output?
       let eq ← mkLambdaFVars #[d] (← mkEqSymm (← normalized.getProof))
       return { out with proof := ← mkAppM ctx.comb.congr #[out.proof, eq] }
-  let c := body.getArg! 1
-  let inst := body.getArg! 2
-  let t := body.getArg! 3
-  let e := body.getArg! 4
-  let (kind, a, b) ← parseCond c
-  let ia? ← findAtom atoms a
-  let ib? ← findAtom atoms b
-  let (some ia, some ib) := (ia?, ib?) | do
-    let x := if ia?.isNone then a else b
-    let rebuilt ← withLocalDeclD `r (mkConst ``Nat) fun r => do
-      let c' ← if ia?.isNone then rebuildCond c r b else rebuildCond c a r
-      mkLambdaFVars #[r] (← mkAppM ``ite #[c', t, e])
-    let out ← realizeBody ctx env d atoms (← bindPure x rebuilt) output?
-    let canonical := (rebuilt.beta #[x]).headBeta
-    let hc ← mkExpectedTypeHint (← mkEqRefl c) (← mkEq (canonical.getArg! 1) c)
-    let eq ← mkLambdaFVars #[d] (← mkAppOptM ``ite_cond_congr
-      #[body.getArg! 0, canonical.getArg! 1, c, canonical.getArg! 2, inst, t, e, hc])
+  let (kind, a, b) ← parseCond (body.getArg! 1)
+  match ← stageBranchCond d body a b atoms with
+  | .inl (staged, eq) =>
+    let out ← realizeBody ctx env d atoms staged output?
     let proof ← contractStaged ctx.comb.congr out.proof
     return { out with proof := ← mkAppM ctx.comb.congr #[proof, eq] }
-  let out ← output?.getDM (encodingOf (← resultType body))
-  let hp ← realizeProg ctx env (← mkLambdaFVars #[d] t) (some out)
-  let hn ← realizeProg ctx env (← mkLambdaFVars #[d] e) (some out)
-  let cond ← mkAppM kind #[← finLit env.k ia, ← finLit env.k ib]
-  let nativeCond ← mkAppM ``test #[cond, ← mkAppM ``DFunLike.coe #[env.input, d]]
-  let nativeInst ← synthInstance (← mkAppM ``Decidable #[nativeCond])
-  let hc ← mkExpectedTypeHint (← mkEqRefl c) (← mkEq nativeCond c)
-  let condCongr (α pos neg : Expr) : MetaM Expr :=
-    mkAppOptM ``ite_cond_congr #[α, nativeCond, c, nativeInst, inst, pos, neg, hc]
-  let state := mkConst ``Memory.State
-  let nat := mkConst ``Nat
-  let proof ← if (← isZeroWork env.ty hp.work) && (← isZeroWork env.ty hn.work) then
-      mkAppM ctx.comb.branch0 #[cond, hp.proof, hn.proof]
-    else do
-      let nativeWork ← withLocalDeclD `s state fun s => do
-        mkLambdaFVars #[d, s] (← mkAppOptM ``ite
-          #[nat, nativeCond, nativeInst, hp.work.beta #[d, s], hn.work.beta #[d, s]])
-      let h ← absorbControl ctx.comb (← mkAppM ctx.comb.branch #[cond, hp.proof, hn.proof])
-        nativeWork 2
-      let workEq ← withLocalDeclD `s state fun s => do
-        mkFunextN #[d, s] (← condCongr nat (hp.work.beta #[d, s]) (hn.work.beta #[d, s]))
-      transportField h workEq 9
-  let eq ← mkLambdaFVars #[d] (← condCongr (body.getArg! 0) t e)
-  let proof ← mkAppM ctx.comb.congr #[proof, eq]
-  let safe ← withLocalDeclD `w nat fun w => withLocalDeclD `s state fun s => do
-    mkLambdaFVars #[w, d, s] (mkApp5 (mkConst ``ite [Level.one]) (mkSort Level.zero) c inst
-      (hp.safe.beta #[w, d, s]) (hn.safe.beta #[w, d, s]))
-  let safeEq ← withLocalDeclD `w nat fun w => withLocalDeclD `s state fun s => do
-    mkFunextN #[w, d, s]
-      (← condCongr (mkSort Level.zero) (hp.safe.beta #[w, d, s]) (hn.safe.beta #[w, d, s]))
-  let proof ← transportField proof safeEq 8
-  return { proof, output := out, safe, work := ← certificateWork ctx.comb proof }
+  | .inr (ia, ib) =>
+    let out ← output?.getDM (encodingOf (← resultType body))
+    let hp ← realizeProg ctx env (← mkLambdaFVars #[d] (body.getArg! 3)) (some out)
+    let hn ← realizeProg ctx env (← mkLambdaFVars #[d] (body.getArg! 4)) (some out)
+    let (proof, safe) ← finishNativeBranch env d body kind ia ib ctx.comb.congr hp.safe hn.safe
+      fun cond nativeCond nativeInst condCongr => do
+        if (← isZeroWork env.ty hp.work) && (← isZeroWork env.ty hn.work) then
+          mkAppM ctx.comb.branch0 #[cond, hp.proof, hn.proof]
+        else
+          let nat := mkConst ``Nat
+          let state := mkConst ``Memory.State
+          let nativeWork ← withLocalDeclD `s state fun s => do
+            mkLambdaFVars #[d, s] (← mkAppOptM ``ite
+              #[nat, nativeCond, nativeInst, hp.work.beta #[d, s], hn.work.beta #[d, s]])
+          let h ← absorbControl ctx.comb (← mkAppM ctx.comb.branch #[cond, hp.proof, hn.proof])
+            nativeWork 2
+          let workEq ← withLocalDeclD `s state fun s => do
+            mkFunextN #[d, s] (← condCongr nat (hp.work.beta #[d, s]) (hn.work.beta #[d, s]))
+          transportField h workEq 9
+    return { proof, output := out, safe, work := ← certificateWork ctx.comb proof }
 
 /-- Certify the body of a client for the environment variable `d`. -/
 private partial def realizeBody (ctx : Ctx) (env : Env) (d : Expr) (atoms : Array Expr)

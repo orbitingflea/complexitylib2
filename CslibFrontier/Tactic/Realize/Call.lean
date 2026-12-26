@@ -99,12 +99,13 @@ def matchMethodCall (envTy method body : Expr) : MetaM (Option Expr) := do
       tryWithArg (← vecOf mvars) true
   return none
 
-/-- Collect local hypotheses whose types match a realization judgment in the given basis. When
-`mapSim?` and `sims` are supplied, certificates in a simulated basis `B₀` are also lifted via
-`mapSim?` and appended after all native `basis` certificates, preserving context order within each
-group. -/
+/-- Collect local hypotheses whose types match a realization judgment in the given basis (at
+argument slot `basisIdx`, default `4`) and satisfy `keep` (default `true`). When `mapSim?` and
+`sims` are supplied, certificates in a simulated basis `B₀` are also lifted via `mapSim?` and
+appended after all native `basis` certificates, preserving context order within each group. -/
 def localCerts (cert : Name) (arity : Nat) (basis : Expr)
-    (mapSim? : Option Name := none) (sims : Array (Expr × Expr) := #[]) :
+    (mapSim? : Option Name := none) (sims : Array (Expr × Expr) := #[])
+    (basisIdx : Nat := 4) (keep : Array Expr → MetaM Bool := fun _ => pure true) :
     MetaM (Array (Expr × Array Expr)) := do
   let mut direct := #[]
   let mut lifted := #[]
@@ -113,13 +114,14 @@ def localCerts (cert : Name) (arity : Nat) (basis : Expr)
     let ty ← whnfR (← instantiateMVars decl.type)
     unless ty.isAppOfArity cert arity do continue
     let args := ty.getAppArgs
-    if ← withNewMCtxDepth (withReducible (isDefEq args[4]! basis)) then
+    unless ← keep args do continue
+    if ← withNewMCtxDepth (withReducible (isDefEq args[basisIdx]! basis)) then
       direct := direct.push (decl.toExpr, args)
     else if let some mapSim := mapSim? then
       for (srcB, φ) in sims do
-        if ← withNewMCtxDepth (withReducible (isDefEq args[4]! srcB)) then
+        if ← withNewMCtxDepth (withReducible (isDefEq args[basisIdx]! srcB)) then
           if let some pf ← tryBacktrack? (do return some (← mkAppM mapSim #[decl.toExpr, φ])) then
-            lifted := lifted.push (pf, args.set! 4 basis)
+            lifted := lifted.push (pf, args.set! basisIdx basis)
             break
   return direct ++ lifted
 

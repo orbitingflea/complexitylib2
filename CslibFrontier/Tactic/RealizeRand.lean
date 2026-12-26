@@ -49,8 +49,8 @@ the comparison of the generated time and `rand` budget with the requested ones (
 they agree definitionally, or by `omega`). Domain goals, `h` and the time and `rand` grades are
 stated in the normal form `Cslib.Tactic.Realize.projNf` (named projections, `e.replicas` rather
 than `e.2`), with the same `realize.*` options as the deterministic entry. Unlike there, the goal
-closers are on by default (`randOption`): conditions about numerals only, conjuncts of the
-requested domain `h` and support conditions `∀ a s', … → True` are closed; set
+closers are on by default (`realizeOption` with `defVal := true`): conditions about numerals only,
+conjuncts of the requested domain `h` and support conditions `∀ a s', … → True` are closed; set
 `realize.closeNumerals` or `realize.closeFromDomain` to `false` to keep them.
 `realize.tidy` enables both closers even when either is explicitly disabled.
 
@@ -65,12 +65,6 @@ namespace Cslib.Tactic.RealizeRand
 
 open Lean Meta Elab Tactic Cslib.DataStructure Cslib.WordRAM Cslib.WordRAM.Realization
 open Cslib.Tactic.Realize
-
-/-- A goal closer of the randomized entry: on unless the option is explicitly set to `false`
-(the deterministic entry keeps it off by default). -/
-private def randOption (o : Lean.Option Bool) : CoreM Bool := do
-  let opts ← getOptions
-  return if opts.contains o.name then o.get opts || realize.tidy.get opts else true
 
 /-- A randomized certificate built by `realize`. -/
 private structure ROut where
@@ -130,10 +124,6 @@ private def isRandForm (e : Expr) : Bool :=
 
 /-- The deterministic engine on `Realizes` goals of the same basis. -/
 private def detCtx (ctx : Ctx) : Ctx := { ctx with comb := unboundedCombinators }
-
-/-- `pure a` as a deterministic client. -/
-private def detPure (a : Expr) : MetaM Expr := do
-  mkAppOptM ``Pure.pure #[mkConst ``Memory.Prog, none, ← inferType a, a]
 
 /-- Sequence a pure stage with a continuation at its value and unchanged memory. -/
 private def bindPureR (d a hP hQ : Expr) : MetaM Expr := do
@@ -291,8 +281,8 @@ def elabRealizeRand (historyName? : Option Name) : TacticM Unit := withMainConte
   -- the same presentation as the deterministic entry: conditions common to both branches of an
   -- `if` once, named projections, and conditions closed by numerals or by the domain `h`
   let hoist ← realizeOption realize.hoistBranchGoals
-  let closeTrivial ← randOption realize.closeNumerals
-  let fromDomain ← randOption realize.closeFromDomain
+  let closeTrivial ← realizeOption realize.closeNumerals true
+  let fromDomain ← realizeOption realize.closeFromDomain true
   let kept ← finishDomainGoals hoist closeTrivial fromDomain
     (normalizeTargets := true) (closeForallTrue := true)
   let mut grades : Array MVarId := #[]
